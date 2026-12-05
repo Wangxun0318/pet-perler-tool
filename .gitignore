@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# 保护买家隐私：不提交测试原图与导出图纸
+input/*
+output/*
+!input/.gitkeep
+!output/.gitkeep
