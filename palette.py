@@ -32,7 +32,7 @@ PALETTE: list[PaletteColor] = [
     {"code": "C10", "name": "奶黄色", "hex": "#FFF3C4", "rgb": (255, 243, 196)},
     {"code": "C11", "name": "深红色", "hex": "#C62828", "rgb": (198, 40, 40)},
     {"code": "C12", "name": "浅橙色", "hex": "#FFCCBC", "rgb": (255, 204, 188)},
-    {"code": "C13", "name": "姜黄色", "hex": "#F2C14E", "rgb": (242, 193, 78)},
+    {"code": "C13", "name": "深灰色", "hex": "#545454", "rgb": (84, 84, 84)},
     {"code": "C14", "name": "浅绿色", "hex": "#7CB342", "rgb": (124, 179, 66)},
     {"code": "C15", "name": "深绿色", "hex": "#2E7D32", "rgb": (46, 125, 50)},
     {"code": "C16", "name": "浅蓝色", "hex": "#81D4FA", "rgb": (129, 212, 250)},
@@ -43,5 +43,5 @@ PALETTE: list[PaletteColor] = [
     {"code": "C21", "name": "深棕色", "hex": "#4E342E", "rgb": (78, 52, 46)},
     {"code": "C22", "name": "浅棕色", "hex": "#D9B380", "rgb": (217, 179, 128)},
     {"code": "C23", "name": "灰棕色", "hex": "#A1887F", "rgb": (161, 136, 127)},
-    {"code": "C24", "name": "天蓝色", "hex": "#90CAF9", "rgb": (144, 202, 249)},
+    {"code": "C24", "name": "青色", "hex": "#26A69A", "rgb": (38, 166, 154)},
 ]

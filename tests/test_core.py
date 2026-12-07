@@ -16,12 +16,17 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core import (
+    EMPTY_CELL_INDEX,
     MAX_IMAGE_SIDE,
+    _build_pdf_pattern_page,
     center_crop_square,
     count_colors,
+    denoise_grid,
     draw_grid,
     export_pdf,
+    has_cjk_font,
     load_image,
+    mask_border_background,
     pixelate,
     quantize_to_palette,
 )
@@ -193,6 +198,91 @@ class TestCoreAlgorithms(unittest.TestCase):
         pdf_buf = io.BytesIO()
         export_pdf(grid_img, large_stats, pdf_buf)
         self.assertTrue(pdf_buf.getvalue().startswith(b"%PDF-"))
+
+    def test_denoise_grid_removes_isolated_speckle_preserves_line(self) -> None:
+        """Isolated single-cell speckle should be removed while a connected line is kept."""
+        grid = np.zeros((7, 7), dtype=np.int32)
+        grid[3, 3] = 5  # isolated speckle
+        grid[1, 1] = 2  # diagonal 2-cell line (should be preserved)
+        grid[2, 2] = 2
+
+        cleaned = denoise_grid(grid)
+        self.assertEqual(int(cleaned[3, 3]), 0)
+        self.assertEqual(int(cleaned[1, 1]), 2)
+        self.assertEqual(int(cleaned[2, 2]), 2)
+
+    def test_palette_dark_gray_and_teal_mapping(self) -> None:
+        """Updated palette should map dark gray to C13 and teal to C24."""
+        dark_gray = np.full((10, 10, 3), (84, 84, 84), dtype=np.uint8)
+        teal = np.full((10, 10, 3), (38, 166, 154), dtype=np.uint8)
+
+        c13_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C13")
+        c24_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C24")
+
+        self.assertTrue(np.all(quantize_to_palette(dark_gray, PALETTE) == c13_idx))
+        self.assertTrue(np.all(quantize_to_palette(teal, PALETTE) == c24_idx))
+
+    def test_center_crop_square_offsets(self) -> None:
+        """Offset parameters should shift the square crop window toward edges."""
+        img = Image.new("RGB", (200, 100), (0, 0, 0))
+        # Paint left half red, right half blue
+        for x in range(100):
+            for y in range(100):
+                img.putpixel((x, y), (255, 0, 0))
+                img.putpixel((x + 100, y), (0, 0, 255))
+
+        left_crop = center_crop_square(img, offset_x=-1.0)
+        right_crop = center_crop_square(img, offset_x=1.0)
+        self.assertEqual(left_crop.size, (100, 100))
+        self.assertEqual(left_crop.getpixel((10, 50)), (255, 0, 0))
+        self.assertEqual(right_crop.getpixel((10, 50)), (0, 0, 255))
+
+    def test_pdf_pattern_page_nearest_upscale_stays_sharp(self) -> None:
+        """Upscaling a crisp pattern onto A4 Page 1 with NEAREST should not introduce blended colors."""
+        small = Image.new("RGB", (200, 200), (255, 255, 255))
+        for x in range(100):
+            for y in range(200):
+                small.putpixel((x, y), (0, 0, 0))
+        page = _build_pdf_pattern_page(small)
+        unique_colors = {color for _, color in (page.getcolors() or [])}
+        self.assertEqual(unique_colors, {(0, 0, 0), (255, 255, 255)})
+
+    def test_mask_border_background_preserves_interior_and_excludes_from_counts(self) -> None:
+        """Border-connected background should be masked to -1 while interior same color stays."""
+        grid = np.zeros((7, 7), dtype=np.int32)  # 0 = C01 white background
+        grid[1:6, 1:6] = 1  # pet body (C02 black)
+        grid[3, 3] = 0  # white eye highlight inside pet body
+
+        masked = mask_border_background(grid)
+        self.assertEqual(int(masked[0, 0]), EMPTY_CELL_INDEX)
+        self.assertEqual(int(masked[3, 3]), 0)  # interior white preserved
+
+        stats = count_colors(masked, PALETTE)
+        counts_by_code = {item["code"]: item["count"] for item in stats}
+        self.assertEqual(counts_by_code.get("C01"), 1)
+        self.assertEqual(counts_by_code.get("C02"), 24)
+
+        img = draw_grid(masked, PALETTE, cell_px=20)
+        self.assertEqual(img.mode, "RGB")
+
+    def test_count_colors_validates_bounds(self) -> None:
+        """count_colors should raise ValueError instead of IndexError on invalid indices."""
+        with self.assertRaises(ValueError):
+            count_colors(np.array([[len(PALETTE)]], dtype=np.int32), PALETTE)
+
+        with self.assertRaises(ValueError):
+            count_colors(np.array([[-2]], dtype=np.int32), PALETTE)
+
+        with self.assertRaises(ValueError):
+            count_colors(np.array([[EMPTY_CELL_INDEX]], dtype=np.int32), PALETTE, allow_empty=False)
+
+        with self.assertRaises(ValueError):
+            count_colors(np.zeros((2, 2), dtype=np.int32), [])
+
+    def test_has_cjk_font_detects_missing_fonts(self) -> None:
+        """has_cjk_font should return False when no CJK font candidates exist."""
+        with patch("core._cjk_font_candidates", return_value=[]):
+            self.assertFalse(has_cjk_font())
 
 
 if __name__ == "__main__":

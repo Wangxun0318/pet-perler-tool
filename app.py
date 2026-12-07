@@ -17,14 +17,19 @@ import streamlit as st
 from core import (
     DEFAULT_CELL_PX,
     DEFAULT_GRID_SIZE,
+    EMPTY_CELL_INDEX,
     GRID_SIZES,
+    MAX_UPLOAD_BYTES,
+    MAX_UPLOAD_MB,
     MIN_RECOMMENDED_SIZE,
     PRINT_DPI,
     center_crop_square,
     count_colors,
     draw_grid,
     export_pdf,
+    has_cjk_font,
     load_image,
+    mask_border_background,
     pixelate,
     quantize_to_palette,
 )
@@ -79,7 +84,13 @@ def _file_token(uploaded_file: Any) -> Any:
     return (uploaded_file.name, uploaded_file.size)
 
 
-def _run_pipeline(uploaded_file: Any, grid_size: int) -> dict[str, Any]:
+def _run_pipeline(
+    uploaded_file: Any,
+    grid_size: int,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+    ignore_bg: bool = False,
+) -> dict[str, Any]:
     """Execute the core pipeline and prepare in-memory preview/download payloads."""
     raw_bytes = uploaded_file.getvalue()
     loaded_img = load_image(io.BytesIO(raw_bytes))
@@ -88,7 +99,7 @@ def _run_pipeline(uploaded_file: Any, grid_size: int) -> dict[str, Any]:
         or loaded_img.height < MIN_RECOMMENDED_SIZE
     )
 
-    cropped_img = center_crop_square(loaded_img)
+    cropped_img = center_crop_square(loaded_img, offset_x=offset_x, offset_y=offset_y)
     pixels = pixelate(cropped_img, grid_size)
     pixel_preview = Image.fromarray(pixels, mode="RGB").resize(
         (PIXEL_PREVIEW_SIZE, PIXEL_PREVIEW_SIZE),
@@ -96,6 +107,9 @@ def _run_pipeline(uploaded_file: Any, grid_size: int) -> dict[str, Any]:
     )
 
     index_grid = quantize_to_palette(pixels, PALETTE)
+    if ignore_bg:
+        index_grid = mask_border_background(index_grid)
+    empty_cells = int((index_grid == EMPTY_CELL_INDEX).sum())
     stats = count_colors(index_grid, PALETTE)
     grid_img = draw_grid(index_grid, PALETTE, cell_px=DEFAULT_CELL_PX)
 
@@ -111,6 +125,10 @@ def _run_pipeline(uploaded_file: Any, grid_size: int) -> dict[str, Any]:
     return {
         "file_token": _file_token(uploaded_file),
         "grid_size": grid_size,
+        "offset_x": offset_x,
+        "offset_y": offset_y,
+        "ignore_bg": ignore_bg,
+        "empty_cells": empty_cells,
         "is_low_res": is_low_res,
         "cropped_img": cropped_img,
         "pixel_preview": pixel_preview,
@@ -134,10 +152,15 @@ def main() -> None:
     # 1. 标题区
     st.title("宠物照片转拼豆图纸工具")
     st.caption("图片只在本地处理，不上传服务器")
+    if not has_cjk_font():
+        st.warning(
+            "未检测到可用的中文字体，导出的图纸图例与 PDF 中文可能显示为方框。"
+            "请安装 Noto Sans CJK / 文泉驿字体，或将中文字体文件（.ttf/.ttc/.otf）放入项目 fonts/ 目录。"
+        )
 
     # 2. 控件区
     uploaded_file = st.file_uploader(
-        "上传宠物照片（支持 JPG / PNG / WEBP）",
+        f"上传宠物照片（支持 JPG / PNG / WEBP，单张不超过 {MAX_UPLOAD_MB} MB）",
         type=["jpg", "jpeg", "png", "webp"],
     )
 
@@ -148,6 +171,30 @@ def main() -> None:
         index=default_index,
         format_func=lambda size: f"{size} x {size}",
         horizontal=True,
+    )
+
+    with st.expander("裁剪位置微调（防止裁掉耳朵或下巴）", expanded=False):
+        crop_col1, crop_col2 = st.columns(2)
+        with crop_col1:
+            offset_x = st.slider(
+                "水平偏移（-1 靠左 / 0 居中 / +1 靠右）",
+                min_value=-1.0,
+                max_value=1.0,
+                value=0.0,
+                step=0.05,
+            )
+        with crop_col2:
+            offset_y = st.slider(
+                "垂直偏移（-1 靠上保耳朵 / 0 居中 / +1 靠下保下巴）",
+                min_value=-1.0,
+                max_value=1.0,
+                value=0.0,
+                step=0.05,
+            )
+
+    ignore_bg = st.checkbox(
+        "忽略边缘背景（与外框连通的背景留空，不计入豆子统计）",
+        value=False,
     )
 
     _render_palette_readonly()
@@ -163,17 +210,31 @@ def main() -> None:
             st.info("请先上传一张宠物正面照片（JPG / PNG / WEBP），选择网格尺寸后点击「生成图纸」。")
         return
 
+    # 文件大小上限校验（避免超大文件占满内存）
+    file_size = getattr(uploaded_file, "size", 0) or 0
+    if file_size > MAX_UPLOAD_BYTES:
+        st.session_state.pop("pattern_result", None)
+        size_mb = file_size / (1024 * 1024)
+        st.error(f"图片文件过大（{size_mb:.1f} MB），请上传不超过 {MAX_UPLOAD_MB} MB 的图片。")
+        return
+
     current_token = _file_token(uploaded_file)
     existing_result = st.session_state.get("pattern_result")
     if existing_result is not None and existing_result.get("file_token") != current_token:
         st.session_state.pop("pattern_result", None)
         existing_result = None
 
-    # 仅在点击「生成图纸」时处理图片，改尺寸不自动重算
+    # 仅在点击「生成图纸」时处理图片，改尺寸、裁剪偏移或背景选项不自动重算
     if generate_clicked:
         try:
             with st.spinner("正在生成拼豆图纸，请稍候..."):
-                result = _run_pipeline(uploaded_file, int(grid_size))
+                result = _run_pipeline(
+                    uploaded_file,
+                    int(grid_size),
+                    offset_x=float(offset_x),
+                    offset_y=float(offset_y),
+                    ignore_bg=bool(ignore_bg),
+                )
             st.session_state["pattern_result"] = result
             existing_result = result
         except ValueError as exc:
@@ -189,10 +250,15 @@ def main() -> None:
         st.info("图片已选择，请点击「生成图纸」开始生成。")
         return
 
-    if existing_result["grid_size"] != int(grid_size):
+    if (
+        existing_result["grid_size"] != int(grid_size)
+        or existing_result.get("offset_x", 0.0) != float(offset_x)
+        or existing_result.get("offset_y", 0.0) != float(offset_y)
+        or existing_result.get("ignore_bg", False) != bool(ignore_bg)
+    ):
         st.info(
             f"当前展示的是 {existing_result['grid_size']} x {existing_result['grid_size']} 结果；"
-            f"已选择新尺寸 {grid_size} x {grid_size}，请重新点击「生成图纸」刷新。"
+            "参数已调整，请重新点击「生成图纸」刷新。"
         )
 
     if existing_result["is_low_res"]:
@@ -239,9 +305,11 @@ def main() -> None:
             "颗数": st.column_config.NumberColumn("颗数", format="%d 颗", width="small"),
         },
     )
-    st.markdown(
-        f"**合计：共 {len(existing_result['stats'])} 种颜色，总计 {existing_result['total_beads']} 颗豆子**"
-    )
+    empty_cells = int(existing_result.get("empty_cells", 0))
+    summary_text = f"**合计：共 {len(existing_result['stats'])} 种颜色，总计 {existing_result['total_beads']} 颗豆子**"
+    if empty_cells > 0:
+        summary_text += f"（背景留空 {empty_cells} 格，不计入豆数）"
+    st.markdown(summary_text)
 
     # 5. 下载区
     st.subheader("导出图纸")

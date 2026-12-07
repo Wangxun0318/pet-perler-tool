@@ -6,6 +6,7 @@ reused directly by CLI scripts, Streamlit UI, or future standalone executables.
 
 from __future__ import annotations
 
+from collections import deque
 import os
 from pathlib import Path
 from typing import BinaryIO, Sequence
@@ -17,12 +18,16 @@ from palette import PALETTE, PaletteColor
 
 # Centralized configuration parameters (PRD Chapter 5 & Chapter 8)
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
+# MPO is included strictly because iPhones/cameras often save .jpg files as Multi-Picture Object JPEG containers.
 SUPPORTED_IMAGE_FORMATS: frozenset[str] = frozenset({"JPEG", "PNG", "WEBP", "MPO"})
 GRID_SIZES: tuple[int, ...] = (30, 40, 50)
 DEFAULT_GRID_SIZE: int = 50
 MAX_IMAGE_SIDE: int = 2000
+MAX_UPLOAD_MB: int = 15
+MAX_UPLOAD_BYTES: int = MAX_UPLOAD_MB * 1024 * 1024
 MIN_RECOMMENDED_SIZE: int = 100
 DEFAULT_CELL_PX: int = 20
+EMPTY_CELL_INDEX: int = -1
 
 MINOR_GRID_COLOR: str = "#CCCCCC"
 MAJOR_GRID_COLOR: str = "#999999"
@@ -96,19 +101,32 @@ def load_image(path_or_file: str | Path | BinaryIO) -> Image.Image:
     return img
 
 
-def center_crop_square(img: Image.Image) -> Image.Image:
-    """Crop the image to a centered square using the shorter side as side length.
+def center_crop_square(
+    img: Image.Image,
+    offset_x: float = 0.0,
+    offset_y: float = 0.0,
+) -> Image.Image:
+    """Crop the image to a square using the shorter side, with optional offset.
 
     Args:
         img: Source PIL.Image.Image.
+        offset_x: Horizontal crop offset in [-1.0, 1.0] (-1=left, 0=center, +1=right).
+        offset_y: Vertical crop offset in [-1.0, 1.0] (-1=top, 0=center, +1=bottom).
 
     Returns:
         Square PIL.Image.Image of size (side, side) where side = min(width, height).
     """
     width, height = img.size
     side = min(width, height)
-    left = (width - side) // 2
-    top = (height - side) // 2
+    clamped_x = max(-1.0, min(1.0, float(offset_x)))
+    clamped_y = max(-1.0, min(1.0, float(offset_y)))
+
+    max_left = width - side
+    max_top = height - side
+    left = int(round((max_left / 2.0) * (1.0 + clamped_x)))
+    top = int(round((max_top / 2.0) * (1.0 + clamped_y)))
+    left = max(0, min(max_left, left))
+    top = max(0, min(max_top, top))
     return img.crop((left, top, left + side, top + side))
 
 
@@ -133,18 +151,178 @@ def pixelate(img: Image.Image, grid_size: int) -> np.ndarray:
     return np.asarray(resized, dtype=np.uint8)
 
 
+def _rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
+    """Convert sRGB array (..., 3) in [0, 255] to CIE L*a*b* (D65 illuminant)."""
+    srgb = np.asarray(rgb, dtype=np.float64) / 255.0
+    linear = np.where(
+        srgb <= 0.04045,
+        srgb / 12.92,
+        np.power((srgb + 0.055) / 1.055, 2.4),
+    )
+
+    r, g, b = linear[..., 0], linear[..., 1], linear[..., 2]
+    x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047
+    y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+    z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883
+
+    epsilon = (6.0 / 29.0) ** 3
+    kappa = (29.0 / 6.0) ** 2 / 3.0
+    delta = 4.0 / 29.0
+
+    fx = np.where(x > epsilon, np.cbrt(x), kappa * x + delta)
+    fy = np.where(y > epsilon, np.cbrt(y), kappa * y + delta)
+    fz = np.where(z > epsilon, np.cbrt(z), kappa * z + delta)
+
+    l_star = 116.0 * fy - 16.0
+    a_star = 500.0 * (fx - fy)
+    b_star = 200.0 * (fy - fz)
+    return np.stack([l_star, a_star, b_star], axis=-1)
+
+
+def _ciede2000_distance(lab1: np.ndarray, lab2: np.ndarray) -> np.ndarray:
+    """Compute vectorized CIEDE2000 perceptual color difference (Sharma et al. 2005)."""
+    l1, a1, b1 = lab1[..., 0], lab1[..., 1], lab1[..., 2]
+    l2, a2, b2 = lab2[..., 0], lab2[..., 1], lab2[..., 2]
+
+    c1 = np.sqrt(a1 * a1 + b1 * b1)
+    c2 = np.sqrt(a2 * a2 + b2 * b2)
+    c_bar = 0.5 * (c1 + c2)
+    c_bar7 = np.power(c_bar, 7)
+    pow25_7 = 25.0 ** 7
+    g_factor = 0.5 * (1.0 - np.sqrt(c_bar7 / (c_bar7 + pow25_7)))
+
+    a1p = (1.0 + g_factor) * a1
+    a2p = (1.0 + g_factor) * a2
+    c1p = np.sqrt(a1p * a1p + b1 * b1)
+    c2p = np.sqrt(a2p * a2p + b2 * b2)
+
+    h1p = np.degrees(np.arctan2(b1, a1p)) % 360.0
+    h2p = np.degrees(np.arctan2(b2, a2p)) % 360.0
+
+    d_lp = l2 - l1
+    d_cp = c2p - c1p
+
+    prod_cp = c1p * c2p
+    dh = h2p - h1p
+    d_hp_deg = np.where(
+        prod_cp == 0.0,
+        0.0,
+        np.where(
+            np.abs(dh) <= 180.0,
+            dh,
+            np.where(dh > 180.0, dh - 360.0, dh + 360.0),
+        ),
+    )
+    d_hp = 2.0 * np.sqrt(prod_cp) * np.sin(np.radians(0.5 * d_hp_deg))
+
+    lp_bar = 0.5 * (l1 + l2)
+    cp_bar = 0.5 * (c1p + c2p)
+    sum_h = h1p + h2p
+    hp_bar = np.where(
+        prod_cp == 0.0,
+        sum_h,
+        np.where(
+            np.abs(h1p - h2p) <= 180.0,
+            0.5 * sum_h,
+            np.where(sum_h < 360.0, 0.5 * (sum_h + 360.0), 0.5 * (sum_h - 360.0)),
+        ),
+    )
+
+    t_val = (
+        1.0
+        - 0.17 * np.cos(np.radians(hp_bar - 30.0))
+        + 0.24 * np.cos(np.radians(2.0 * hp_bar))
+        + 0.32 * np.cos(np.radians(3.0 * hp_bar + 6.0))
+        - 0.20 * np.cos(np.radians(4.0 * hp_bar - 63.0))
+    )
+    d_theta = 30.0 * np.exp(-np.square((hp_bar - 275.0) / 25.0))
+    cp_bar7 = np.power(cp_bar, 7)
+    r_c = 2.0 * np.sqrt(cp_bar7 / (cp_bar7 + pow25_7))
+
+    lp_minus_50_sq = np.square(lp_bar - 50.0)
+    s_l = 1.0 + (0.015 * lp_minus_50_sq) / np.sqrt(20.0 + lp_minus_50_sq)
+    s_c = 1.0 + 0.045 * cp_bar
+    s_h = 1.0 + 0.015 * cp_bar * t_val
+    r_t = -np.sin(np.radians(2.0 * d_theta)) * r_c
+
+    term_l = d_lp / s_l
+    term_c = d_cp / s_c
+    term_h = d_hp / s_h
+    sq = term_l * term_l + term_c * term_c + term_h * term_h + r_t * term_c * term_h
+    return np.sqrt(np.maximum(0.0, sq))
+
+
+def denoise_grid(
+    index_grid: np.ndarray,
+    min_same_neighbors: int = 1,
+) -> np.ndarray:
+    """Remove isolated single-cell color speckles while preserving lines and edges.
+
+    Any cell whose 8-neighborhood has fewer than ``min_same_neighbors`` matching
+    cells is replaced by the most frequent neighbor color (4-neighbors weighted
+    slightly higher to break ties cleanly).
+
+    Args:
+        index_grid: 2D NumPy integer array of palette indices.
+        min_same_neighbors: Minimum matching cells in the 8-neighborhood required
+            to keep a cell's color (default 1: only isolated single cells).
+
+    Returns:
+        Denoised 2D NumPy int32 array of the same shape.
+    """
+    grid = np.asarray(index_grid, dtype=np.int32)
+    if grid.ndim != 2 or grid.size == 0 or min_same_neighbors <= 0:
+        return grid.copy()
+
+    rows, cols = grid.shape
+    if rows < 2 or cols < 2:
+        return grid.copy()
+
+    cleaned = grid.copy()
+    for r in range(rows):
+        r0 = max(0, r - 1)
+        r1 = min(rows, r + 2)
+        for c in range(cols):
+            c0 = max(0, c - 1)
+            c1 = min(cols, c + 2)
+            center = int(grid[r, c])
+
+            same_count = 0
+            votes: dict[int, int] = {}
+            for nr in range(r0, r1):
+                for nc in range(c0, c1):
+                    if nr == r and nc == c:
+                        continue
+                    val = int(grid[nr, nc])
+                    if val == center:
+                        same_count += 1
+                    else:
+                        # 4-neighbors get weight 2, diagonal neighbors get weight 1
+                        weight = 2 if (nr == r or nc == c) else 1
+                        votes[val] = votes.get(val, 0) + weight
+
+            if same_count < min_same_neighbors and votes:
+                best_color = max(votes.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+                cleaned[r, c] = best_color
+
+    return cleaned
+
+
 def quantize_to_palette(
     pixels: np.ndarray,
     palette: Sequence[PaletteColor] = PALETTE,
+    denoise: bool = True,
 ) -> np.ndarray:
-    """Map each RGB pixel to the nearest palette color via vectorized Euclidean distance.
+    """Map each RGB pixel to the nearest palette color via perceptual CIEDE2000 distance.
 
-    Uses NumPy broadcasting to compute:
-        distance = sqrt((R1 - R2)^2 + (G1 - G2)^2 + (B1 - B2)^2)
+    Converts both pixels and palette colors from sRGB to CIE L*a*b* (D65), computes
+    vectorized CIEDE2000 color difference, and optionally removes isolated single-cell
+    noise speckles via ``denoise_grid``.
 
     Args:
         pixels: NumPy array of shape (grid, grid, 3) with RGB values in [0, 255].
         palette: Sequence of palette color dicts, each containing an 'rgb' 3-tuple.
+        denoise: Whether to clean isolated single-cell color speckles (default True).
 
     Returns:
         NumPy int32 array of shape (grid, grid) containing palette indices (0 to len(palette)-1).
@@ -152,36 +330,134 @@ def quantize_to_palette(
     Raises:
         ValueError: If pixels does not have shape (H, W, 3) or palette is empty.
     """
-    pixel_arr = np.asarray(pixels, dtype=np.float32)
+    pixel_arr = np.asarray(pixels, dtype=np.float64)
     if pixel_arr.ndim != 3 or pixel_arr.shape[2] != 3:
         raise ValueError("pixels 必须是形状为 (H, W, 3) 的 RGB 数组")
     if len(palette) == 0:
         raise ValueError("palette 不能为空")
 
-    palette_rgb = np.array([color["rgb"] for color in palette], dtype=np.float32)
-    diff = pixel_arr[:, :, np.newaxis, :] - palette_rgb[np.newaxis, np.newaxis, :, :]
-    distances = np.sqrt(np.sum(diff * diff, axis=-1))
-    return np.argmin(distances, axis=-1).astype(np.int32)
+    palette_rgb = np.array([color["rgb"] for color in palette], dtype=np.float64)
+    pixel_lab = _rgb_to_lab(pixel_arr)
+    palette_lab = _rgb_to_lab(palette_rgb)
+
+    distances = _ciede2000_distance(
+        pixel_lab[:, :, np.newaxis, :],
+        palette_lab[np.newaxis, np.newaxis, :, :],
+    )
+    index_grid = np.argmin(distances, axis=-1).astype(np.int32)
+    if denoise:
+        index_grid = denoise_grid(index_grid)
+    return index_grid
+
+
+def mask_border_background(
+    index_grid: np.ndarray,
+    target_index: int | None = None,
+) -> np.ndarray:
+    """Mask out border-connected background cells as EMPTY_CELL_INDEX (-1).
+
+    Uses 4-neighbor flood fill starting from the four edges of the grid so that
+    matching colors inside the pet (e.g., white eye highlights or chest fur) are
+    preserved intact.
+
+    Args:
+        index_grid: 2D NumPy integer array of palette indices.
+        target_index: Palette index treated as background. If None, uses the most
+            frequent palette index along the grid's outer border.
+
+    Returns:
+        Copy of index_grid with border-connected background cells set to -1.
+    """
+    grid = np.asarray(index_grid, dtype=np.int32)
+    if grid.ndim != 2 or grid.size == 0:
+        raise ValueError("index_grid 必须是非空二维数组")
+
+    rows, cols = grid.shape
+    if target_index is None:
+        border_vals = np.concatenate(
+            [
+                grid[0, :],
+                grid[rows - 1, :],
+                grid[1 : rows - 1, 0],
+                grid[1 : rows - 1, cols - 1],
+            ]
+        )
+        valid_border = border_vals[border_vals >= 0]
+        if valid_border.size == 0:
+            return grid.copy()
+        vals, counts = np.unique(valid_border, return_counts=True)
+        bg_index = int(vals[int(np.argmax(counts))])
+    else:
+        bg_index = int(target_index)
+
+    masked = grid.copy()
+    visited = np.zeros((rows, cols), dtype=bool)
+    queue: deque[tuple[int, int]] = deque()
+
+    def _enqueue(r: int, c: int) -> None:
+        if not visited[r, c] and int(masked[r, c]) == bg_index:
+            visited[r, c] = True
+            queue.append((r, c))
+
+    for c in range(cols):
+        _enqueue(0, c)
+        _enqueue(rows - 1, c)
+    for r in range(rows):
+        _enqueue(r, 0)
+        _enqueue(r, cols - 1)
+
+    while queue:
+        r, c = queue.popleft()
+        masked[r, c] = EMPTY_CELL_INDEX
+        if r > 0:
+            _enqueue(r - 1, c)
+        if r + 1 < rows:
+            _enqueue(r + 1, c)
+        if c > 0:
+            _enqueue(r, c - 1)
+        if c + 1 < cols:
+            _enqueue(r, c + 1)
+
+    return masked
 
 
 def count_colors(
     index_grid: np.ndarray,
     palette: Sequence[PaletteColor] = PALETTE,
+    allow_empty: bool = True,
 ) -> list[dict[str, str | int]]:
     """Count beads required per palette color, sorted descending by count.
 
     Args:
-        index_grid: 2D NumPy integer array of palette indices.
+        index_grid: 2D NumPy integer array of palette indices. Cells with value
+            EMPTY_CELL_INDEX (-1) are ignored when ``allow_empty`` is True.
         palette: Sequence of palette color dicts containing code, name, hex, rgb.
+        allow_empty: Whether EMPTY_CELL_INDEX (-1) is permitted and excluded from counts.
 
     Returns:
         List of dicts with keys {'code', 'name', 'hex', 'count'}, sorted by count
         descending (and code ascending for ties). Only used colors are included.
+
+    Raises:
+        ValueError: If index_grid is invalid, palette is empty, or any index is out of range.
     """
-    indices, counts = np.unique(index_grid, return_counts=True)
+    grid_arr = np.asarray(index_grid)
+    if grid_arr.ndim != 2:
+        raise ValueError("index_grid 必须是二维数组")
+    if not np.issubdtype(grid_arr.dtype, np.integer):
+        raise ValueError("index_grid 必须是整数数组")
+    if len(palette) == 0:
+        raise ValueError("palette 不能为空")
+
+    indices, counts = np.unique(grid_arr, return_counts=True)
     stats: list[dict[str, str | int]] = []
-    for idx, cnt in zip(indices.tolist(), counts.tolist()):
-        color = palette[int(idx)]
+    for raw_idx, cnt in zip(indices.tolist(), counts.tolist()):
+        idx = int(raw_idx)
+        if idx == EMPTY_CELL_INDEX and allow_empty:
+            continue
+        if idx < 0 or idx >= len(palette):
+            raise ValueError(f"index_grid 包含越界的色卡索引: {idx}")
+        color = palette[idx]
         stats.append(
             {
                 "code": color["code"],
@@ -195,10 +471,16 @@ def count_colors(
     return stats
 
 
-def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    """Load a cross-platform sans-serif font that supports Chinese characters."""
-    windir = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
+def _cjk_font_candidates(bold: bool = False) -> list[Path]:
+    """Return ordered candidate paths for CJK-capable fonts (bundled first, then OS fonts)."""
     candidates: list[Path] = []
+
+    bundled_dir = Path(__file__).resolve().parent / "fonts"
+    if bundled_dir.is_dir():
+        for ext in ("*.ttc", "*.ttf", "*.otf"):
+            candidates.extend(sorted(bundled_dir.glob(ext)))
+
+    windir = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     if bold:
         candidates.extend(
             [
@@ -240,15 +522,41 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageF
                 Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
             ]
         )
+    return candidates
 
-    candidates.append(Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
 
-    for font_path in candidates:
+def find_cjk_font_path(bold: bool = False) -> Path | None:
+    """Return the first loadable CJK font file path, or None if unavailable."""
+    for font_path in _cjk_font_candidates(bold=bold):
         if font_path.is_file():
             try:
-                return ImageFont.truetype(str(font_path), size=size)
+                ImageFont.truetype(str(font_path), size=16)
+                return font_path
             except OSError:
                 continue
+    return None
+
+
+def has_cjk_font() -> bool:
+    """Return True if at least one CJK-capable font is available on this system."""
+    return find_cjk_font_path(bold=False) is not None
+
+
+def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a cross-platform sans-serif font, preferring CJK-capable fonts."""
+    cjk_path = find_cjk_font_path(bold=bold)
+    if cjk_path is not None:
+        try:
+            return ImageFont.truetype(str(cjk_path), size=size)
+        except OSError:
+            pass
+
+    fallback = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    if fallback.is_file():
+        try:
+            return ImageFont.truetype(str(fallback), size=size)
+        except OSError:
+            pass
 
     try:
         return ImageFont.load_default(size=size)
@@ -282,7 +590,7 @@ def draw_grid(
         raise ValueError("index_grid 不能为空")
     if len(palette) == 0:
         raise ValueError("palette 不能为空")
-    if int(grid_arr.min()) < 0 or int(grid_arr.max()) >= len(palette):
+    if int(grid_arr.min()) < EMPTY_CELL_INDEX or int(grid_arr.max()) >= len(palette):
         raise ValueError("index_grid 包含越界的色卡索引")
     if isinstance(cell_px, bool) or not isinstance(cell_px, int) or cell_px <= 0:
         raise ValueError("cell_px 必须为正整数")
@@ -301,6 +609,7 @@ def draw_grid(
 
     stats = count_colors(grid_arr, palette)
     total_beads = sum(int(item["count"]) for item in stats)
+    empty_cells = int(np.sum(grid_arr == EMPTY_CELL_INDEX))
 
     legend_font_size = max(16, min(22, grid_w // 42))
     legend_title_size = legend_font_size + 2
@@ -317,14 +626,28 @@ def draw_grid(
 
     canvas = Image.new("RGB", (canvas_w, canvas_h), (255, 255, 255))
 
-    # Fast vectorized rendering of cell fill colors
+    # Fast vectorized rendering of cell fill colors (empty background cells rendered light neutral)
     palette_rgb = np.array([color["rgb"] for color in palette], dtype=np.uint8)
-    rgb_grid = palette_rgb[grid_arr]
+    safe_indices = np.where(grid_arr == EMPTY_CELL_INDEX, 0, grid_arr)
+    rgb_grid = palette_rgb[safe_indices]
+    if empty_cells > 0:
+        rgb_grid[grid_arr == EMPTY_CELL_INDEX] = (248, 248, 248)
     cells_rgb = np.repeat(np.repeat(rgb_grid, cell_px, axis=0), cell_px, axis=1)
     cells_img = Image.fromarray(cells_rgb, mode="RGB")
     canvas.paste(cells_img, (coord_left, coord_top))
 
     draw = ImageDraw.Draw(canvas)
+
+    # Mark empty (unbeaded) background cells with a subtle diagonal hatch so they are distinct from C01 white
+    if empty_cells > 0:
+        empty_rows, empty_cols = np.where(grid_arr == EMPTY_CELL_INDEX)
+        inset = max(2, cell_px // 5)
+        for r_idx, c_idx in zip(empty_rows.tolist(), empty_cols.tolist()):
+            cx0 = coord_left + c_idx * cell_px + inset
+            cy0 = coord_top + r_idx * cell_px + inset
+            cx1 = coord_left + (c_idx + 1) * cell_px - inset
+            cy1 = coord_top + (r_idx + 1) * cell_px - inset
+            draw.line([(cx0, cy1), (cx1, cy0)], fill="#E0E0E0", width=1)
 
     # Minor grid lines (1px, #CCCCCC)
     x_start, y_start = coord_left, coord_top
@@ -381,7 +704,10 @@ def draw_grid(
     legend_left = x_start
     legend_right = x_end
 
-    title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗）"
+    if empty_cells > 0:
+        title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗，背景留空 {empty_cells} 格）"
+    else:
+        title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗）"
     draw.text(
         (legend_left, legend_y),
         title_text,
@@ -447,7 +773,7 @@ def _build_pdf_pattern_page(grid_img: Image.Image) -> Image.Image:
     new_w = max(1, int(round(src.width * scale)))
     new_h = max(1, int(round(src.height * scale)))
 
-    resample = Image.Resampling.BILINEAR if scale > 1.0 else Image.Resampling.LANCZOS
+    resample = Image.Resampling.NEAREST if scale > 1.0 else Image.Resampling.LANCZOS
     fitted = src.resize((new_w, new_h), resample)
     paste_x = (A4_WIDTH_PX - new_w) // 2
     paste_y = (A4_HEIGHT_PX - new_h) // 2
