@@ -267,9 +267,15 @@ def main() -> None:
                 ),
             )
         with bg_col2:
+            force_label = (
+                f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限；手动选色默认开启）"
+                if bg_target_index is not None
+                else f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限；自动识别默认关闭）"
+            )
             force_bg = st.checkbox(
-                f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限）",
+                force_label,
                 value=(bg_target_index is not None),
+                help="自动识别背景色时默认开启 75% 安全保护以防误删宠物；手动指定背景色时默认放行，可随时手动取消勾选。",
             )
 
     _render_palette_readonly()

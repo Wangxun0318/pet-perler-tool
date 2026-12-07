@@ -39,7 +39,7 @@ PRINT_DPI: int = 300
 A4_WIDTH_PX: int = 2480
 A4_HEIGHT_PX: int = 3508
 
-INVALID_IMAGE_MESSAGE: str = "请上传 JPG / PNG / WEBP 图片"
+INVALID_IMAGE_MESSAGE: str = "请上传 JPG / PNG / WEBP / MPO 图片"
 OVERSIZED_IMAGE_MESSAGE: str = "图片分辨率过大，请缩小后重试"
 
 
@@ -606,7 +606,7 @@ def _font_supports_cjk(font: ImageFont.FreeTypeFont) -> bool:
         mask_se = bytes(font.getmask("色"))
         mask_ke = bytes(font.getmask("颗"))
         mask_missing = bytes(font.getmask("\U000e0001"))
-    except OSError:
+    except Exception:
         return False
     if not mask_se or not mask_ke:
         return False
@@ -621,7 +621,7 @@ def find_cjk_font_path(bold: bool = False) -> Path | None:
                 font = ImageFont.truetype(str(font_path), size=16)
                 if _font_supports_cjk(font):
                     return font_path
-            except OSError:
+            except Exception:
                 continue
     return None
 
