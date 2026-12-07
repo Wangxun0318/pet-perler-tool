@@ -33,6 +33,7 @@ A4_WIDTH_PX: int = 2480
 A4_HEIGHT_PX: int = 3508
 
 INVALID_IMAGE_MESSAGE: str = "请上传 JPG / PNG / WEBP 图片"
+OVERSIZED_IMAGE_MESSAGE: str = "图片分辨率过大，请缩小后重试"
 
 
 def load_image(path_or_file: str | Path | BinaryIO) -> Image.Image:
@@ -62,18 +63,23 @@ def load_image(path_or_file: str | Path | BinaryIO) -> Image.Image:
 
     try:
         with Image.open(path_or_file) as raw_img:
-            if raw_img.format and raw_img.format.upper() not in SUPPORTED_IMAGE_FORMATS:
+            if not raw_img.format or raw_img.format.upper() not in SUPPORTED_IMAGE_FORMATS:
                 raise ValueError(INVALID_IMAGE_MESSAGE)
-            img = ImageOps.exif_transpose(raw_img)
+            try:
+                img = ImageOps.exif_transpose(raw_img)
+            except Exception:
+                img = raw_img.copy()
             img.load()
     except ValueError:
         raise
+    except Image.DecompressionBombError as exc:
+        raise ValueError(OVERSIZED_IMAGE_MESSAGE) from exc
     except (UnidentifiedImageError, OSError) as exc:
         raise ValueError(INVALID_IMAGE_MESSAGE) from exc
 
     has_alpha = (
         img.mode in ("RGBA", "LA", "PA", "RGBa")
-        or (img.mode == "P" and "transparency" in img.info)
+        or "transparency" in img.info
     )
     if has_alpha:
         rgba = img.convert("RGBA")
@@ -119,7 +125,7 @@ def pixelate(img: Image.Image, grid_size: int) -> np.ndarray:
     Raises:
         ValueError: If grid_size is not a positive integer.
     """
-    if not isinstance(grid_size, int) or grid_size <= 0:
+    if isinstance(grid_size, bool) or not isinstance(grid_size, int) or grid_size <= 0:
         raise ValueError("grid_size 必须为正整数")
 
     rgb_img = img if img.mode == "RGB" else img.convert("RGB")
@@ -200,6 +206,18 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageF
                 windir / "Dengb.ttf",
                 windir / "msyh.ttc",
                 windir / "simhei.ttf",
+                Path("/System/Library/Fonts/STHeiti Medium.ttc"),
+                Path("/System/Library/Fonts/PingFang.ttc"),
+                Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+                Path("/System/Library/Fonts/Supplemental/Songti.ttc"),
+                Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+                Path("/Library/Fonts/Arial Unicode.ttf"),
+                Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
+                Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc"),
+                Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+                Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+                Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+                Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
             ]
         )
     else:
@@ -209,19 +227,21 @@ def _load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageF
                 windir / "Deng.ttf",
                 windir / "simhei.ttf",
                 windir / "simsun.ttc",
+                Path("/System/Library/Fonts/PingFang.ttc"),
+                Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+                Path("/System/Library/Fonts/STHeiti Light.ttc"),
+                Path("/System/Library/Fonts/STHeiti Medium.ttc"),
+                Path("/System/Library/Fonts/Supplemental/Songti.ttc"),
+                Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+                Path("/Library/Fonts/Arial Unicode.ttf"),
+                Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+                Path("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+                Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+                Path("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"),
             ]
         )
 
-    candidates.extend(
-        [
-            Path("/System/Library/Fonts/PingFang.ttc"),
-            Path("/System/Library/Fonts/STHeiti Medium.ttc"),
-            Path("/System/Library/Fonts/Hiragino Sans GB.ttc"),
-            Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
-            Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
-            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-        ]
-    )
+    candidates.append(Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))
 
     for font_path in candidates:
         if font_path.is_file():
@@ -258,7 +278,13 @@ def draw_grid(
     grid_arr = np.asarray(index_grid, dtype=np.int32)
     if grid_arr.ndim != 2:
         raise ValueError("index_grid 必须是二维数组")
-    if cell_px <= 0:
+    if grid_arr.size == 0:
+        raise ValueError("index_grid 不能为空")
+    if len(palette) == 0:
+        raise ValueError("palette 不能为空")
+    if int(grid_arr.min()) < 0 or int(grid_arr.max()) >= len(palette):
+        raise ValueError("index_grid 包含越界的色卡索引")
+    if isinstance(cell_px, bool) or not isinstance(cell_px, int) or cell_px <= 0:
         raise ValueError("cell_px 必须为正整数")
 
     rows, cols = grid_arr.shape
@@ -421,7 +447,8 @@ def _build_pdf_pattern_page(grid_img: Image.Image) -> Image.Image:
     new_w = max(1, int(round(src.width * scale)))
     new_h = max(1, int(round(src.height * scale)))
 
-    fitted = src.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    resample = Image.Resampling.BILINEAR if scale > 1.0 else Image.Resampling.LANCZOS
+    fitted = src.resize((new_w, new_h), resample)
     paste_x = (A4_WIDTH_PX - new_w) // 2
     paste_y = (A4_HEIGHT_PX - new_h) // 2
     page.paste(fitted, (paste_x, paste_y))
@@ -473,7 +500,13 @@ def _build_pdf_stats_page(stats: Sequence[dict[str, str | int]]) -> Image.Image:
     table_top = 370
     available_h = A4_HEIGHT_PX - 220 - table_top
     total_rows = len(stats) + 2  # header + data rows + total row
-    row_h = min(106, max(76, available_h // max(total_rows, 1)))
+    row_h = min(106, max(36, available_h // max(total_rows, 1)))
+
+    if row_h < 76:
+        scaled_body = max(24, int(row_h * 0.58))
+        header_font = _load_font(scaled_body, bold=True)
+        body_font = _load_font(scaled_body, bold=False)
+        total_font = _load_font(scaled_body + 2, bold=True)
 
     # Header row
     draw.rectangle(
@@ -497,7 +530,7 @@ def _build_pdf_stats_page(stats: Sequence[dict[str, str | int]]) -> Image.Image:
     # Data rows
     y = table_top + row_h
     swatch_w = 120
-    swatch_h = min(58, row_h - 32)
+    swatch_h = max(16, min(58, row_h - 18 if row_h < 76 else row_h - 32))
     for row_idx, item in enumerate(stats):
         row_bg = "#FFFFFF" if row_idx % 2 == 0 else "#FAFAFA"
         draw.rectangle(

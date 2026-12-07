@@ -6,6 +6,7 @@ import io
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -136,6 +137,62 @@ class TestCoreAlgorithms(unittest.TestCase):
         pdf_bytes = pdf_buf.getvalue()
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         self.assertEqual(pdf_bytes.count(b"/Type /Page\n"), 2)
+
+    def test_load_image_rgb_trns_composited_on_white(self) -> None:
+        """RGB PNG with tRNS transparent color key should composite onto white."""
+        buf = io.BytesIO()
+        rgb_img = Image.new("RGB", (20, 20), (0, 0, 0))
+        rgb_img.save(buf, format="PNG", transparency=(0, 0, 0))
+        buf.seek(0)
+
+        loaded = load_image(buf)
+        self.assertEqual(loaded.mode, "RGB")
+        self.assertEqual(loaded.getpixel((0, 0)), (255, 255, 255))
+
+    def test_load_image_corrupt_exif_falls_back_gracefully(self) -> None:
+        """Corrupt EXIF transpose failure should not block loading a valid image."""
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 30), (100, 150, 200)).save(buf, format="JPEG")
+        buf.seek(0)
+
+        with patch("core.ImageOps.exif_transpose", side_effect=ValueError("bad exif")):
+            loaded = load_image(buf)
+        self.assertEqual(loaded.size, (40, 30))
+
+    def test_load_image_decompression_bomb_raises_value_error(self) -> None:
+        """DecompressionBombError should be converted to a user-friendly ValueError."""
+        buf = io.BytesIO(b"fake")
+        with patch("core.Image.open", side_effect=Image.DecompressionBombError("too big")):
+            with self.assertRaises(ValueError) as ctx:
+                load_image(buf)
+        self.assertIn("分辨率过大", str(ctx.exception))
+
+    def test_reject_bool_and_empty_grid_inputs(self) -> None:
+        """Boolean dimensions and empty/out-of-range grids should raise ValueError."""
+        img = Image.new("RGB", (20, 20), (255, 255, 255))
+        with self.assertRaises(ValueError):
+            pixelate(img, True)
+
+        valid_grid = np.zeros((10, 10), dtype=np.int32)
+        with self.assertRaises(ValueError):
+            draw_grid(valid_grid, PALETTE, cell_px=True)
+
+        with self.assertRaises(ValueError):
+            draw_grid(np.empty((0, 0), dtype=np.int32), PALETTE)
+
+        with self.assertRaises(ValueError):
+            draw_grid(np.full((5, 5), len(PALETTE), dtype=np.int32), PALETTE)
+
+    def test_export_pdf_supports_large_palette_stats(self) -> None:
+        """PDF stats page should scale rows cleanly even with >38 colors."""
+        large_stats = [
+            {"code": f"C{i:02d}", "name": f"色{i}", "hex": "#888888", "count": 10}
+            for i in range(1, 51)
+        ]
+        grid_img = draw_grid(np.zeros((30, 30), dtype=np.int32), PALETTE, cell_px=20)
+        pdf_buf = io.BytesIO()
+        export_pdf(grid_img, large_stats, pdf_buf)
+        self.assertTrue(pdf_buf.getvalue().startswith(b"%PDF-"))
 
 
 if __name__ == "__main__":

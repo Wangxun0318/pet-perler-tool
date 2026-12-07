@@ -6,6 +6,7 @@ and export logic lives in core.py.
 
 from __future__ import annotations
 
+import html
 import io
 from pathlib import Path
 from typing import Any
@@ -48,13 +49,16 @@ def _render_palette_readonly() -> None:
     with st.expander(f"色卡：固定 {len(PALETTE)} 色（C01–C24，只读）", expanded=False):
         chips = []
         for color in PALETTE:
+            safe_hex = html.escape(str(color["hex"]), quote=True)
+            safe_code = html.escape(str(color["code"]))
+            safe_name = html.escape(str(color["name"]))
             chips.append(
                 "<span style='display:inline-flex;align-items:center;gap:6px;"
                 "padding:4px 8px;margin:3px;border:1px solid #E0E0E0;border-radius:6px;"
                 "background:#FFFFFF;font-size:13px;'>"
                 f"<span style='display:inline-block;width:14px;height:14px;border-radius:3px;"
-                f"background:{color['hex']};border:1px solid #888888;'></span>"
-                f"<span><b>{color['code']}</b> {color['name']}</span>"
+                f"background:{safe_hex};border:1px solid #888888;'></span>"
+                f"<span><b>{safe_code}</b> {safe_name}</span>"
                 "</span>"
             )
         st.markdown("".join(chips), unsafe_allow_html=True)
@@ -223,14 +227,6 @@ def main() -> None:
         }
         for item in existing_result["stats"]
     ]
-    table_rows.append(
-        {
-            "色块": None,
-            "色号": "合计",
-            "名称": f"共 {len(existing_result['stats'])} 种颜色",
-            "颗数": int(existing_result["total_beads"]),
-        }
-    )
 
     st.dataframe(
         table_rows,
@@ -243,7 +239,9 @@ def main() -> None:
             "颗数": st.column_config.NumberColumn("颗数", format="%d 颗", width="small"),
         },
     )
-    st.markdown(f"**总颗数：{existing_result['total_beads']} 颗**")
+    st.markdown(
+        f"**合计：共 {len(existing_result['stats'])} 种颜色，总计 {existing_result['total_beads']} 颗豆子**"
+    )
 
     # 5. 下载区
     st.subheader("导出图纸")
