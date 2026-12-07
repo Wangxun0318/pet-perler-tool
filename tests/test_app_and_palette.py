@@ -140,6 +140,24 @@ class TestAppHelpersAndE2E(unittest.TestCase):
         self.assertIn("C24", used_codes)
         self.assertIn("C02", used_codes)
 
+    def test_run_pipeline_bg_safety_guard_and_denoise_toggle(self) -> None:
+        """Full-frame solid image should trigger bg safety guard and skip erasing."""
+        buf = io.BytesIO()
+        Image.new("RGB", (200, 200), (121, 85, 72)).save(buf, format="PNG")
+        uploaded = _DummyUploadedFile("brown_dog.png", buf.getvalue())
+
+        res = app._run_pipeline(
+            uploaded,
+            grid_size=30,
+            ignore_bg=True,
+            bg_target_index=None,
+            denoise=False,
+        )
+        self.assertIsNotNone(res["bg_guard_ratio"])
+        self.assertGreater(res["bg_guard_ratio"], 0.9)
+        self.assertEqual(res["empty_cells"], 0)
+        self.assertEqual(res["total_beads"], 30 * 30)
+
 
 if __name__ == "__main__":
     unittest.main()

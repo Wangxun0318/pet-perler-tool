@@ -27,6 +27,8 @@ pet-perler-tool/
 ├── LICENSE             # MIT 开源协议
 ├── .github/workflows/
 │   └── ci.yml          # GitHub Actions 自动测试（Python 3.12 / 3.13）
+├── fonts/
+│   └── README.md       # 可选内置中文字体目录与 Linux 字体安装说明
 ├── input/              # 本地测试图片目录（交付后建议清理）
 ├── output/             # 命令行演示导出的 PNG / PDF 目录
 └── tests/
@@ -38,6 +40,7 @@ pet-perler-tool/
 
 - **Python**：3.12 及以上（`requirements.txt` 锁定的 `numpy==2.5.5` 要求 Python ≥ 3.12；CI 覆盖 Python 3.12 / 3.13）
 - **依赖**：仅 `Pillow`、`numpy`、`streamlit`
+- **中文字体（仅极简 Linux / Docker 需要）**：Windows 与 macOS 开箱即用；无中文字体的 Linux 环境请执行 `sudo apt-get install -y fonts-noto-cjk`，或按 [fonts/README.md](fonts/README.md) 将开源中文字体放入 `fonts/` 目录。
 
 ```powershell
 # 创建虚拟环境（如尚未创建）

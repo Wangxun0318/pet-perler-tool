@@ -284,6 +284,31 @@ class TestCoreAlgorithms(unittest.TestCase):
         with patch("core._cjk_font_candidates", return_value=[]):
             self.assertFalse(has_cjk_font())
 
+    def test_denoise_preserves_high_contrast_detail_removes_low_contrast_speckle(self) -> None:
+        """1-cell white highlight on black eye should stay; low-contrast brown speckle should clean."""
+        c01 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C01")  # white
+        c02 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C02")  # black
+        c20 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C20")  # brown
+        c23 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C23")  # gray-brown
+
+        # High-contrast 1-cell eye highlight
+        eye_grid = np.full((7, 7), c02, dtype=np.int32)
+        eye_grid[3, 3] = c01
+        cleaned_eye = denoise_grid(eye_grid, palette=PALETTE)
+        self.assertEqual(int(cleaned_eye[3, 3]), c01)
+
+        # Low-contrast 1-cell fur speckle
+        fur_grid = np.full((7, 7), c20, dtype=np.int32)
+        fur_grid[3, 3] = c23
+        cleaned_fur = denoise_grid(fur_grid, palette=PALETTE)
+        self.assertEqual(int(cleaned_fur[3, 3]), c20)
+
+    def test_mask_border_background_aborts_when_exceeding_max_empty_ratio(self) -> None:
+        """Full-frame single-color grid should not be erased when max_empty_ratio is set."""
+        full_pet = np.full((10, 10), 1, dtype=np.int32)
+        result = mask_border_background(full_pet, max_empty_ratio=0.75)
+        self.assertTrue(np.array_equal(result, full_pet))
+
 
 if __name__ == "__main__":
     unittest.main()

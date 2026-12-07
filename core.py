@@ -28,6 +28,8 @@ MAX_UPLOAD_BYTES: int = MAX_UPLOAD_MB * 1024 * 1024
 MIN_RECOMMENDED_SIZE: int = 100
 DEFAULT_CELL_PX: int = 20
 EMPTY_CELL_INDEX: int = -1
+DEFAULT_CONTRAST_PROTECT_DELTA_E: float = 25.0
+MAX_SAFE_EMPTY_RATIO: float = 0.75
 
 MINOR_GRID_COLOR: str = "#CCCCCC"
 MAJOR_GRID_COLOR: str = "#999999"
@@ -255,17 +257,25 @@ def _ciede2000_distance(lab1: np.ndarray, lab2: np.ndarray) -> np.ndarray:
 def denoise_grid(
     index_grid: np.ndarray,
     min_same_neighbors: int = 1,
+    palette: Sequence[PaletteColor] | None = None,
+    protect_contrast_delta_e: float = DEFAULT_CONTRAST_PROTECT_DELTA_E,
 ) -> np.ndarray:
-    """Remove isolated single-cell color speckles while preserving lines and edges.
+    """Remove isolated single-cell color speckles while preserving lines and high-contrast details.
 
     Any cell whose 8-neighborhood has fewer than ``min_same_neighbors`` matching
     cells is replaced by the most frequent neighbor color (4-neighbors weighted
-    slightly higher to break ties cleanly).
+    slightly higher to break ties cleanly). When ``palette`` is provided and
+    ``protect_contrast_delta_e > 0``, isolated cells whose CIEDE2000 color
+    difference from their replacement meets or exceeds ``protect_contrast_delta_e``
+    (e.g., a 1-cell white eye highlight inside a black pupil) are preserved.
 
     Args:
         index_grid: 2D NumPy integer array of palette indices.
         min_same_neighbors: Minimum matching cells in the 8-neighborhood required
             to keep a cell's color (default 1: only isolated single cells).
+        palette: Optional palette sequence used to compute perceptual contrast protection.
+        protect_contrast_delta_e: CIEDE2000 threshold above which an isolated cell is
+            preserved as intentional high-contrast detail (default 25.0).
 
     Returns:
         Denoised 2D NumPy int32 array of the same shape.
@@ -277,6 +287,15 @@ def denoise_grid(
     rows, cols = grid.shape
     if rows < 2 or cols < 2:
         return grid.copy()
+
+    delta_e_matrix: np.ndarray | None = None
+    if palette is not None and len(palette) > 0 and protect_contrast_delta_e > 0:
+        pal_rgb = np.array([c["rgb"] for c in palette], dtype=np.float64)
+        pal_lab = _rgb_to_lab(pal_rgb)
+        delta_e_matrix = _ciede2000_distance(
+            pal_lab[:, np.newaxis, :],
+            pal_lab[np.newaxis, :, :],
+        )
 
     cleaned = grid.copy()
     for r in range(rows):
@@ -303,6 +322,13 @@ def denoise_grid(
 
             if same_count < min_same_neighbors and votes:
                 best_color = max(votes.items(), key=lambda kv: (kv[1], -kv[0]))[0]
+                if (
+                    delta_e_matrix is not None
+                    and 0 <= center < len(delta_e_matrix)
+                    and 0 <= best_color < len(delta_e_matrix)
+                    and float(delta_e_matrix[center, best_color]) >= protect_contrast_delta_e
+                ):
+                    continue
                 cleaned[r, c] = best_color
 
     return cleaned
@@ -312,17 +338,20 @@ def quantize_to_palette(
     pixels: np.ndarray,
     palette: Sequence[PaletteColor] = PALETTE,
     denoise: bool = True,
+    protect_contrast_delta_e: float = DEFAULT_CONTRAST_PROTECT_DELTA_E,
 ) -> np.ndarray:
     """Map each RGB pixel to the nearest palette color via perceptual CIEDE2000 distance.
 
     Converts both pixels and palette colors from sRGB to CIE L*a*b* (D65), computes
     vectorized CIEDE2000 color difference, and optionally removes isolated single-cell
-    noise speckles via ``denoise_grid``.
+    noise speckles via ``denoise_grid`` while protecting high-contrast details.
 
     Args:
         pixels: NumPy array of shape (grid, grid, 3) with RGB values in [0, 255].
         palette: Sequence of palette color dicts, each containing an 'rgb' 3-tuple.
         denoise: Whether to clean isolated single-cell color speckles (default True).
+        protect_contrast_delta_e: CIEDE2000 contrast threshold to preserve 1-cell
+            details like eye highlights (default 25.0; set <= 0 to disable protection).
 
     Returns:
         NumPy int32 array of shape (grid, grid) containing palette indices (0 to len(palette)-1).
@@ -346,27 +375,37 @@ def quantize_to_palette(
     )
     index_grid = np.argmin(distances, axis=-1).astype(np.int32)
     if denoise:
-        index_grid = denoise_grid(index_grid)
+        index_grid = denoise_grid(
+            index_grid,
+            palette=palette,
+            protect_contrast_delta_e=protect_contrast_delta_e,
+        )
     return index_grid
 
 
 def mask_border_background(
     index_grid: np.ndarray,
     target_index: int | None = None,
+    max_empty_ratio: float | None = None,
 ) -> np.ndarray:
     """Mask out border-connected background cells as EMPTY_CELL_INDEX (-1).
 
     Uses 4-neighbor flood fill starting from the four edges of the grid so that
     matching colors inside the pet (e.g., white eye highlights or chest fur) are
-    preserved intact.
+    preserved intact. If ``max_empty_ratio`` is specified and the masked fraction
+    exceeds it, the mask is skipped and an unmodified copy is returned to prevent
+    accidentally erasing a full-frame pet.
 
     Args:
         index_grid: 2D NumPy integer array of palette indices.
         target_index: Palette index treated as background. If None, uses the most
             frequent palette index along the grid's outer border.
+        max_empty_ratio: Optional safety ceiling in (0, 1]. When exceeded, masking
+            is aborted and a copy of ``index_grid`` is returned.
 
     Returns:
-        Copy of index_grid with border-connected background cells set to -1.
+        Copy of index_grid with border-connected background cells set to -1
+        (or unmodified copy if aborted by ``max_empty_ratio``).
     """
     grid = np.asarray(index_grid, dtype=np.int32)
     if grid.ndim != 2 or grid.size == 0:
@@ -417,6 +456,11 @@ def mask_border_background(
             _enqueue(r, c - 1)
         if c + 1 < cols:
             _enqueue(r, c + 1)
+
+    if max_empty_ratio is not None:
+        empty_ratio = float(np.sum(masked == EMPTY_CELL_INDEX)) / float(grid.size)
+        if empty_ratio > max_empty_ratio:
+            return grid.copy()
 
     return masked
 

@@ -19,6 +19,7 @@ from core import (
     DEFAULT_GRID_SIZE,
     EMPTY_CELL_INDEX,
     GRID_SIZES,
+    MAX_SAFE_EMPTY_RATIO,
     MAX_UPLOAD_BYTES,
     MAX_UPLOAD_MB,
     MIN_RECOMMENDED_SIZE,
@@ -90,6 +91,8 @@ def _run_pipeline(
     offset_x: float = 0.0,
     offset_y: float = 0.0,
     ignore_bg: bool = False,
+    bg_target_index: int | None = None,
+    denoise: bool = True,
 ) -> dict[str, Any]:
     """Execute the core pipeline and prepare in-memory preview/download payloads."""
     raw_bytes = uploaded_file.getvalue()
@@ -106,9 +109,15 @@ def _run_pipeline(
         Image.Resampling.NEAREST,
     )
 
-    index_grid = quantize_to_palette(pixels, PALETTE)
+    index_grid = quantize_to_palette(pixels, PALETTE, denoise=denoise)
+    bg_guard_ratio: float | None = None
     if ignore_bg:
-        index_grid = mask_border_background(index_grid)
+        candidate = mask_border_background(index_grid, target_index=bg_target_index)
+        candidate_ratio = float((candidate == EMPTY_CELL_INDEX).sum()) / float(index_grid.size)
+        if candidate_ratio > MAX_SAFE_EMPTY_RATIO:
+            bg_guard_ratio = candidate_ratio
+        else:
+            index_grid = candidate
     empty_cells = int((index_grid == EMPTY_CELL_INDEX).sum())
     stats = count_colors(index_grid, PALETTE)
     grid_img = draw_grid(index_grid, PALETTE, cell_px=DEFAULT_CELL_PX)
@@ -128,6 +137,9 @@ def _run_pipeline(
         "offset_x": offset_x,
         "offset_y": offset_y,
         "ignore_bg": ignore_bg,
+        "bg_target_index": bg_target_index,
+        "denoise": denoise,
+        "bg_guard_ratio": bg_guard_ratio,
         "empty_cells": empty_cells,
         "is_low_res": is_low_res,
         "cropped_img": cropped_img,
@@ -192,10 +204,31 @@ def main() -> None:
                 step=0.05,
             )
 
-    ignore_bg = st.checkbox(
-        "忽略边缘背景（与外框连通的背景留空，不计入豆子统计）",
-        value=False,
-    )
+    opt_col1, opt_col2 = st.columns(2)
+    with opt_col1:
+        enable_denoise = st.checkbox(
+            "清理孤立杂点（自动保护眼睛高光等高对比细节）",
+            value=True,
+        )
+    with opt_col2:
+        ignore_bg = st.checkbox(
+            "忽略边缘背景（背景留空，不计入豆子统计）",
+            value=False,
+        )
+
+    bg_target_index: int | None = None
+    if ignore_bg:
+        bg_options: list[int | None] = [None] + list(range(len(PALETTE)))
+        bg_target_index = st.selectbox(
+            "选择要忽略的背景色（宠物贴边时建议手动指定）",
+            options=bg_options,
+            index=0,
+            format_func=lambda idx: (
+                "自动识别外框主色"
+                if idx is None
+                else f"{PALETTE[idx]['code']} {PALETTE[idx]['name']} ({PALETTE[idx]['hex']})"
+            ),
+        )
 
     _render_palette_readonly()
 
@@ -224,7 +257,7 @@ def main() -> None:
         st.session_state.pop("pattern_result", None)
         existing_result = None
 
-    # 仅在点击「生成图纸」时处理图片，改尺寸、裁剪偏移或背景选项不自动重算
+    # 仅在点击「生成图纸」时处理图片，改参数不自动重算
     if generate_clicked:
         try:
             with st.spinner("正在生成拼豆图纸，请稍候..."):
@@ -234,6 +267,8 @@ def main() -> None:
                     offset_x=float(offset_x),
                     offset_y=float(offset_y),
                     ignore_bg=bool(ignore_bg),
+                    bg_target_index=bg_target_index,
+                    denoise=bool(enable_denoise),
                 )
             st.session_state["pattern_result"] = result
             existing_result = result
@@ -255,6 +290,8 @@ def main() -> None:
         or existing_result.get("offset_x", 0.0) != float(offset_x)
         or existing_result.get("offset_y", 0.0) != float(offset_y)
         or existing_result.get("ignore_bg", False) != bool(ignore_bg)
+        or existing_result.get("bg_target_index") != bg_target_index
+        or existing_result.get("denoise", True) != bool(enable_denoise)
     ):
         st.info(
             f"当前展示的是 {existing_result['grid_size']} x {existing_result['grid_size']} 结果；"
@@ -263,6 +300,13 @@ def main() -> None:
 
     if existing_result["is_low_res"]:
         st.warning("原图分辨率低，图纸细节会少")
+
+    if existing_result.get("bg_guard_ratio") is not None:
+        pct = existing_result["bg_guard_ratio"] * 100.0
+        st.warning(
+            f"检测到背景留空占比将达到 {pct:.0f}%（超过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限），"
+            "可能误删了宠物本体，本次已自动跳过背景留空。如需去背景，请手动指定背景色或先换背景更简洁的照片。"
+        )
 
     # 3. 预览区（三栏并排）
     st.subheader("效果对比预览")
