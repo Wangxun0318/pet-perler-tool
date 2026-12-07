@@ -17,8 +17,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 from palette import PALETTE, PaletteColor
 
 # Centralized configuration parameters (PRD Chapter 5 & Chapter 8)
-SUPPORTED_EXTENSIONS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
-# MPO is included strictly because iPhones/cameras often save .jpg files as Multi-Picture Object JPEG containers.
+SUPPORTED_EXTENSIONS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp", ".mpo")
 SUPPORTED_IMAGE_FORMATS: frozenset[str] = frozenset({"JPEG", "PNG", "WEBP", "MPO"})
 GRID_SIZES: tuple[int, ...] = (30, 40, 50)
 DEFAULT_GRID_SIZE: int = 50
@@ -28,7 +27,8 @@ MAX_UPLOAD_BYTES: int = MAX_UPLOAD_MB * 1024 * 1024
 MIN_RECOMMENDED_SIZE: int = 100
 DEFAULT_CELL_PX: int = 20
 EMPTY_CELL_INDEX: int = -1
-DEFAULT_CONTRAST_PROTECT_DELTA_E: float = 25.0
+DEFAULT_CONTRAST_PROTECT_DELTA_E: float = 15.0
+STRONG_CONTRAST_PROTECT_DELTA_E: float = 25.0
 MAX_SAFE_EMPTY_RATIO: float = 0.75
 
 MINOR_GRID_COLOR: str = "#CCCCCC"
@@ -383,29 +383,30 @@ def quantize_to_palette(
     return index_grid
 
 
-def mask_border_background(
+def mask_border_background_checked(
     index_grid: np.ndarray,
     target_index: int | None = None,
     max_empty_ratio: float | None = None,
-) -> np.ndarray:
-    """Mask out border-connected background cells as EMPTY_CELL_INDEX (-1).
+) -> tuple[np.ndarray, dict[str, int | float | bool]]:
+    """Mask border-connected background cells and return diagnostic metadata.
 
-    Uses 4-neighbor flood fill starting from the four edges of the grid so that
-    matching colors inside the pet (e.g., white eye highlights or chest fur) are
-    preserved intact. If ``max_empty_ratio`` is specified and the masked fraction
-    exceeds it, the mask is skipped and an unmodified copy is returned to prevent
-    accidentally erasing a full-frame pet.
+    This is the single source of truth for border flood-fill masking and safety-ratio
+    enforcement. Uses 4-neighbor flood fill starting from the four edges so that
+    matching colors inside the pet are preserved.
 
     Args:
         index_grid: 2D NumPy integer array of palette indices.
         target_index: Palette index treated as background. If None, uses the most
             frequent palette index along the grid's outer border.
         max_empty_ratio: Optional safety ceiling in (0, 1]. When exceeded, masking
-            is aborted and a copy of ``index_grid`` is returned.
+            is aborted and an unmodified copy of ``index_grid`` is returned.
 
     Returns:
-        Copy of index_grid with border-connected background cells set to -1
-        (or unmodified copy if aborted by ``max_empty_ratio``).
+        Tuple of ``(result_grid, info)`` where ``info`` contains:
+            - ``candidate_empty_cells``: cells matched by border flood fill
+            - ``candidate_empty_ratio``: fraction of grid matched
+            - ``aborted_by_ratio``: True if aborted due to ``max_empty_ratio``
+            - ``applied_empty_cells``: actual empty cells in ``result_grid``
     """
     grid = np.asarray(index_grid, dtype=np.int32)
     if grid.ndim != 2 or grid.size == 0:
@@ -423,7 +424,12 @@ def mask_border_background(
         )
         valid_border = border_vals[border_vals >= 0]
         if valid_border.size == 0:
-            return grid.copy()
+            return grid.copy(), {
+                "candidate_empty_cells": 0,
+                "candidate_empty_ratio": 0.0,
+                "aborted_by_ratio": False,
+                "applied_empty_cells": 0,
+            }
         vals, counts = np.unique(valid_border, return_counts=True)
         bg_index = int(vals[int(np.argmax(counts))])
     else:
@@ -457,11 +463,36 @@ def mask_border_background(
         if c + 1 < cols:
             _enqueue(r, c + 1)
 
-    if max_empty_ratio is not None:
-        empty_ratio = float(np.sum(masked == EMPTY_CELL_INDEX)) / float(grid.size)
-        if empty_ratio > max_empty_ratio:
-            return grid.copy()
+    candidate_empty_cells = int(np.sum(masked == EMPTY_CELL_INDEX))
+    candidate_empty_ratio = float(candidate_empty_cells) / float(grid.size)
+    aborted = max_empty_ratio is not None and candidate_empty_ratio > max_empty_ratio
+    if aborted:
+        return grid.copy(), {
+            "candidate_empty_cells": candidate_empty_cells,
+            "candidate_empty_ratio": candidate_empty_ratio,
+            "aborted_by_ratio": True,
+            "applied_empty_cells": 0,
+        }
 
+    return masked, {
+        "candidate_empty_cells": candidate_empty_cells,
+        "candidate_empty_ratio": candidate_empty_ratio,
+        "aborted_by_ratio": False,
+        "applied_empty_cells": candidate_empty_cells,
+    }
+
+
+def mask_border_background(
+    index_grid: np.ndarray,
+    target_index: int | None = None,
+    max_empty_ratio: float | None = None,
+) -> np.ndarray:
+    """Mask out border-connected background cells as EMPTY_CELL_INDEX (-1)."""
+    masked, _ = mask_border_background_checked(
+        index_grid,
+        target_index=target_index,
+        max_empty_ratio=max_empty_ratio,
+    )
     return masked
 
 
@@ -569,13 +600,27 @@ def _cjk_font_candidates(bold: bool = False) -> list[Path]:
     return candidates
 
 
+def _font_supports_cjk(font: ImageFont.FreeTypeFont) -> bool:
+    """Verify that a loaded FreeType font actually contains distinct CJK glyphs."""
+    try:
+        mask_se = bytes(font.getmask("色"))
+        mask_ke = bytes(font.getmask("颗"))
+        mask_missing = bytes(font.getmask("\U000e0001"))
+    except OSError:
+        return False
+    if not mask_se or not mask_ke:
+        return False
+    return mask_se != mask_ke and mask_se != mask_missing and mask_ke != mask_missing
+
+
 def find_cjk_font_path(bold: bool = False) -> Path | None:
-    """Return the first loadable CJK font file path, or None if unavailable."""
+    """Return the first loadable font path that actually renders CJK glyphs, or None."""
     for font_path in _cjk_font_candidates(bold=bold):
         if font_path.is_file():
             try:
-                ImageFont.truetype(str(font_path), size=16)
-                return font_path
+                font = ImageFont.truetype(str(font_path), size=16)
+                if _font_supports_cjk(font):
+                    return font_path
             except OSError:
                 continue
     return None

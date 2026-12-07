@@ -16,27 +16,33 @@ import streamlit as st
 
 from core import (
     DEFAULT_CELL_PX,
+    DEFAULT_CONTRAST_PROTECT_DELTA_E,
     DEFAULT_GRID_SIZE,
-    EMPTY_CELL_INDEX,
     GRID_SIZES,
     MAX_SAFE_EMPTY_RATIO,
     MAX_UPLOAD_BYTES,
     MAX_UPLOAD_MB,
     MIN_RECOMMENDED_SIZE,
     PRINT_DPI,
+    STRONG_CONTRAST_PROTECT_DELTA_E,
     center_crop_square,
     count_colors,
     draw_grid,
     export_pdf,
     has_cjk_font,
     load_image,
-    mask_border_background,
+    mask_border_background_checked,
     pixelate,
     quantize_to_palette,
 )
 from palette import PALETTE
 
 PIXEL_PREVIEW_SIZE = 500
+DENOISE_MODE_LABELS: dict[str, str] = {
+    "gentle": "轻度去噪（推荐，保护中等及以上对比细节）",
+    "strong": "强力去噪（仅保护极端高对比细节）",
+    "off": "关闭去噪（保留全部原始单格细节）",
+}
 
 
 def _swatch_data_uri(hex_color: str) -> str:
@@ -92,7 +98,8 @@ def _run_pipeline(
     offset_y: float = 0.0,
     ignore_bg: bool = False,
     bg_target_index: int | None = None,
-    denoise: bool = True,
+    force_bg: bool = False,
+    denoise_mode: str = "gentle",
 ) -> dict[str, Any]:
     """Execute the core pipeline and prepare in-memory preview/download payloads."""
     raw_bytes = uploaded_file.getvalue()
@@ -109,16 +116,39 @@ def _run_pipeline(
         Image.Resampling.NEAREST,
     )
 
-    index_grid = quantize_to_palette(pixels, PALETTE, denoise=denoise)
+    if denoise_mode == "off":
+        index_grid = quantize_to_palette(pixels, PALETTE, denoise=False)
+    elif denoise_mode == "strong":
+        index_grid = quantize_to_palette(
+            pixels,
+            PALETTE,
+            denoise=True,
+            protect_contrast_delta_e=STRONG_CONTRAST_PROTECT_DELTA_E,
+        )
+    else:
+        index_grid = quantize_to_palette(
+            pixels,
+            PALETTE,
+            denoise=True,
+            protect_contrast_delta_e=DEFAULT_CONTRAST_PROTECT_DELTA_E,
+        )
+
     bg_guard_ratio: float | None = None
+    bg_not_found_on_border = False
+    empty_cells = 0
     if ignore_bg:
-        candidate = mask_border_background(index_grid, target_index=bg_target_index)
-        candidate_ratio = float((candidate == EMPTY_CELL_INDEX).sum()) / float(index_grid.size)
-        if candidate_ratio > MAX_SAFE_EMPTY_RATIO:
-            bg_guard_ratio = candidate_ratio
-        else:
-            index_grid = candidate
-    empty_cells = int((index_grid == EMPTY_CELL_INDEX).sum())
+        effective_max_ratio = None if force_bg else MAX_SAFE_EMPTY_RATIO
+        index_grid, bg_info = mask_border_background_checked(
+            index_grid,
+            target_index=bg_target_index,
+            max_empty_ratio=effective_max_ratio,
+        )
+        empty_cells = int(bg_info["applied_empty_cells"])
+        if bool(bg_info["aborted_by_ratio"]):
+            bg_guard_ratio = float(bg_info["candidate_empty_ratio"])
+        elif bg_target_index is not None and int(bg_info["candidate_empty_cells"]) == 0:
+            bg_not_found_on_border = True
+
     stats = count_colors(index_grid, PALETTE)
     grid_img = draw_grid(index_grid, PALETTE, cell_px=DEFAULT_CELL_PX)
 
@@ -138,8 +168,10 @@ def _run_pipeline(
         "offset_y": offset_y,
         "ignore_bg": ignore_bg,
         "bg_target_index": bg_target_index,
-        "denoise": denoise,
+        "force_bg": force_bg,
+        "denoise_mode": denoise_mode,
         "bg_guard_ratio": bg_guard_ratio,
+        "bg_not_found_on_border": bg_not_found_on_border,
         "empty_cells": empty_cells,
         "is_low_res": is_low_res,
         "cropped_img": cropped_img,
@@ -172,8 +204,8 @@ def main() -> None:
 
     # 2. 控件区
     uploaded_file = st.file_uploader(
-        f"上传宠物照片（支持 JPG / PNG / WEBP，单张不超过 {MAX_UPLOAD_MB} MB）",
-        type=["jpg", "jpeg", "png", "webp"],
+        f"上传宠物照片（支持 JPG / PNG / WEBP / MPO，单张不超过 {MAX_UPLOAD_MB} MB）",
+        type=["jpg", "jpeg", "png", "webp", "mpo"],
     )
 
     default_index = GRID_SIZES.index(DEFAULT_GRID_SIZE)
@@ -206,9 +238,11 @@ def main() -> None:
 
     opt_col1, opt_col2 = st.columns(2)
     with opt_col1:
-        enable_denoise = st.checkbox(
-            "清理孤立杂点（自动保护眼睛高光等高对比细节）",
-            value=True,
+        denoise_mode = st.selectbox(
+            "孤立杂点清理模式",
+            options=["gentle", "strong", "off"],
+            index=0,
+            format_func=lambda mode: DENOISE_MODE_LABELS[mode],
         )
     with opt_col2:
         ignore_bg = st.checkbox(
@@ -217,18 +251,26 @@ def main() -> None:
         )
 
     bg_target_index: int | None = None
+    force_bg = False
     if ignore_bg:
-        bg_options: list[int | None] = [None] + list(range(len(PALETTE)))
-        bg_target_index = st.selectbox(
-            "选择要忽略的背景色（宠物贴边时建议手动指定）",
-            options=bg_options,
-            index=0,
-            format_func=lambda idx: (
-                "自动识别外框主色"
-                if idx is None
-                else f"{PALETTE[idx]['code']} {PALETTE[idx]['name']} ({PALETTE[idx]['hex']})"
-            ),
-        )
+        bg_col1, bg_col2 = st.columns(2)
+        with bg_col1:
+            bg_options: list[int | None] = [None] + list(range(len(PALETTE)))
+            bg_target_index = st.selectbox(
+                "选择要忽略的背景色（宠物贴边时建议手动指定）",
+                options=bg_options,
+                index=0,
+                format_func=lambda idx: (
+                    "自动识别外框主色"
+                    if idx is None
+                    else f"{PALETTE[idx]['code']} {PALETTE[idx]['name']} ({PALETTE[idx]['hex']})"
+                ),
+            )
+        with bg_col2:
+            force_bg = st.checkbox(
+                f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限）",
+                value=(bg_target_index is not None),
+            )
 
     _render_palette_readonly()
 
@@ -268,7 +310,8 @@ def main() -> None:
                     offset_y=float(offset_y),
                     ignore_bg=bool(ignore_bg),
                     bg_target_index=bg_target_index,
-                    denoise=bool(enable_denoise),
+                    force_bg=bool(force_bg),
+                    denoise_mode=str(denoise_mode),
                 )
             st.session_state["pattern_result"] = result
             existing_result = result
@@ -291,7 +334,8 @@ def main() -> None:
         or existing_result.get("offset_y", 0.0) != float(offset_y)
         or existing_result.get("ignore_bg", False) != bool(ignore_bg)
         or existing_result.get("bg_target_index") != bg_target_index
-        or existing_result.get("denoise", True) != bool(enable_denoise)
+        or existing_result.get("force_bg", False) != bool(force_bg)
+        or existing_result.get("denoise_mode", "gentle") != str(denoise_mode)
     ):
         st.info(
             f"当前展示的是 {existing_result['grid_size']} x {existing_result['grid_size']} 结果；"
@@ -305,8 +349,25 @@ def main() -> None:
         pct = existing_result["bg_guard_ratio"] * 100.0
         st.warning(
             f"检测到背景留空占比将达到 {pct:.0f}%（超过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限），"
-            "可能误删了宠物本体，本次已自动跳过背景留空。如需去背景，请手动指定背景色或先换背景更简洁的照片。"
+            "已暂时跳过背景留空以免误删宠物本体。如果确认背景占比本身较大，可点击下方按钮强制执行。"
         )
+        if st.button("仍要强制留空背景", key="force_bg_apply"):
+            with st.spinner("正在强制执行背景留空..."):
+                forced = _run_pipeline(
+                    uploaded_file,
+                    int(existing_result["grid_size"]),
+                    offset_x=float(existing_result.get("offset_x", 0.0)),
+                    offset_y=float(existing_result.get("offset_y", 0.0)),
+                    ignore_bg=True,
+                    bg_target_index=existing_result.get("bg_target_index"),
+                    force_bg=True,
+                    denoise_mode=str(existing_result.get("denoise_mode", "gentle")),
+                )
+            st.session_state["pattern_result"] = forced
+            st.rerun()
+
+    if existing_result.get("bg_not_found_on_border"):
+        st.info("所选背景色未出现在图片外边缘，未清理任何格子；请换一个颜色或改回「自动识别外框主色」。")
 
     # 3. 预览区（三栏并排）
     st.subheader("效果对比预览")

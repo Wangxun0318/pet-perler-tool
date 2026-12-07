@@ -140,23 +140,51 @@ class TestAppHelpersAndE2E(unittest.TestCase):
         self.assertIn("C24", used_codes)
         self.assertIn("C02", used_codes)
 
-    def test_run_pipeline_bg_safety_guard_and_denoise_toggle(self) -> None:
-        """Full-frame solid image should trigger bg safety guard and skip erasing."""
+    def test_run_pipeline_bg_safety_guard_force_and_missing_border_color(self) -> None:
+        """Test bg safety guard, force_bg override, and manual border-color miss hint."""
         buf = io.BytesIO()
         Image.new("RGB", (200, 200), (121, 85, 72)).save(buf, format="PNG")
         uploaded = _DummyUploadedFile("brown_dog.png", buf.getvalue())
 
-        res = app._run_pipeline(
+        # Auto mode triggers safety guard and skips erasing
+        res_guarded = app._run_pipeline(
             uploaded,
             grid_size=30,
             ignore_bg=True,
             bg_target_index=None,
-            denoise=False,
+            force_bg=False,
+            denoise_mode="off",
         )
-        self.assertIsNotNone(res["bg_guard_ratio"])
-        self.assertGreater(res["bg_guard_ratio"], 0.9)
-        self.assertEqual(res["empty_cells"], 0)
-        self.assertEqual(res["total_beads"], 30 * 30)
+        self.assertIsNotNone(res_guarded["bg_guard_ratio"])
+        self.assertGreater(res_guarded["bg_guard_ratio"], 0.9)
+        self.assertEqual(res_guarded["empty_cells"], 0)
+        self.assertEqual(res_guarded["total_beads"], 30 * 30)
+
+        # Force override bypasses the 75% guard
+        res_forced = app._run_pipeline(
+            uploaded,
+            grid_size=30,
+            ignore_bg=True,
+            bg_target_index=None,
+            force_bg=True,
+            denoise_mode="strong",
+        )
+        self.assertIsNone(res_forced["bg_guard_ratio"])
+        self.assertEqual(res_forced["empty_cells"], 30 * 30)
+        self.assertEqual(res_forced["total_beads"], 0)
+
+        # Choosing a color not present on the border sets bg_not_found_on_border
+        c01_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C01")
+        res_miss = app._run_pipeline(
+            uploaded,
+            grid_size=30,
+            ignore_bg=True,
+            bg_target_index=c01_idx,
+            force_bg=True,
+            denoise_mode="gentle",
+        )
+        self.assertTrue(res_miss["bg_not_found_on_border"])
+        self.assertEqual(res_miss["empty_cells"], 0)
 
 
 if __name__ == "__main__":

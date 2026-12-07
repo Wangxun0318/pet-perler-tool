@@ -18,7 +18,9 @@ if str(PROJECT_ROOT) not in sys.path:
 from core import (
     EMPTY_CELL_INDEX,
     MAX_IMAGE_SIDE,
+    STRONG_CONTRAST_PROTECT_DELTA_E,
     _build_pdf_pattern_page,
+    _font_supports_cjk,
     center_crop_square,
     count_colors,
     denoise_grid,
@@ -27,6 +29,7 @@ from core import (
     has_cjk_font,
     load_image,
     mask_border_background,
+    mask_border_background_checked,
     pixelate,
     quantize_to_palette,
 )
@@ -285,29 +288,50 @@ class TestCoreAlgorithms(unittest.TestCase):
             self.assertFalse(has_cjk_font())
 
     def test_denoise_preserves_high_contrast_detail_removes_low_contrast_speckle(self) -> None:
-        """1-cell white highlight on black eye should stay; low-contrast brown speckle should clean."""
+        """Gentle mode preserves medium/high contrast 1-cell details; strong mode cleans medium."""
         c01 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C01")  # white
         c02 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C02")  # black
+        c06 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C06")  # pink
+        c07 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C07")  # peach/skin
         c20 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C20")  # brown
-        c23 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C23")  # gray-brown
+        c21 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C21")  # dark brown
 
-        # High-contrast 1-cell eye highlight
+        # High-contrast 1-cell eye highlight (white on black) preserved in both modes
         eye_grid = np.full((7, 7), c02, dtype=np.int32)
         eye_grid[3, 3] = c01
-        cleaned_eye = denoise_grid(eye_grid, palette=PALETTE)
-        self.assertEqual(int(cleaned_eye[3, 3]), c01)
+        self.assertEqual(int(denoise_grid(eye_grid, palette=PALETTE)[3, 3]), c01)
 
-        # Low-contrast 1-cell fur speckle
+        # Medium-contrast 1-cell pink nose on light fur preserved by default gentle threshold (15)
+        nose_grid = np.full((7, 7), c07, dtype=np.int32)
+        nose_grid[3, 3] = c06
+        self.assertEqual(int(denoise_grid(nose_grid, palette=PALETTE)[3, 3]), c06)
+
+        # Very low-contrast 1-cell dark brown speckle on brown fur cleaned in strong mode
         fur_grid = np.full((7, 7), c20, dtype=np.int32)
-        fur_grid[3, 3] = c23
-        cleaned_fur = denoise_grid(fur_grid, palette=PALETTE)
+        fur_grid[3, 3] = c21
+        cleaned_fur = denoise_grid(
+            fur_grid,
+            palette=PALETTE,
+            protect_contrast_delta_e=STRONG_CONTRAST_PROTECT_DELTA_E,
+        )
         self.assertEqual(int(cleaned_fur[3, 3]), c20)
+
+    def test_font_supports_cjk_rejects_latin_only_font(self) -> None:
+        """A font returning identical .notdef tofu masks for CJK chars must be rejected."""
+        class _FakeLatinFont:
+            def getmask(self, text: str) -> bytes:
+                return b"\x01\x01\x01\x01"  # identical tofu glyph for every CJK char
+
+        self.assertFalse(_font_supports_cjk(_FakeLatinFont()))  # type: ignore[arg-type]
 
     def test_mask_border_background_aborts_when_exceeding_max_empty_ratio(self) -> None:
         """Full-frame single-color grid should not be erased when max_empty_ratio is set."""
         full_pet = np.full((10, 10), 1, dtype=np.int32)
-        result = mask_border_background(full_pet, max_empty_ratio=0.75)
+        result, info = mask_border_background_checked(full_pet, max_empty_ratio=0.75)
         self.assertTrue(np.array_equal(result, full_pet))
+        self.assertTrue(info["aborted_by_ratio"])
+        self.assertEqual(info["applied_empty_cells"], 0)
+        self.assertEqual(info["candidate_empty_cells"], 100)
 
 
 if __name__ == "__main__":
