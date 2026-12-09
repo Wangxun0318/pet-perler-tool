@@ -339,6 +339,14 @@ class TestCoreAlgorithms(unittest.TestCase):
         with self.assertRaises(ValueError):
             mask_border_background_checked(full_pet, target_index=-1)
 
+        with self.assertRaises(ValueError):
+            mask_border_background_checked(full_pet, target_index=True)
+
+        # NumPy integer types should be accepted cleanly
+        masked_np, info_np = mask_border_background_checked(full_pet, target_index=np.int32(1))
+        self.assertEqual(info_np["applied_empty_cells"], 100)
+        self.assertTrue(np.all(masked_np == EMPTY_CELL_INDEX))
+
 
 if __name__ == "__main__":
     unittest.main()

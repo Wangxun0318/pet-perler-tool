@@ -14,6 +14,7 @@ import html
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -432,6 +433,15 @@ def main() -> None:
     pdf_path = PROJECT_ROOT / "USAGE.pdf"
 
     html_content = build_html()
+    if "--check-html" in sys.argv:
+        existing = html_path.read_text(encoding="utf-8") if html_path.is_file() else ""
+        if existing != html_content:
+            raise SystemExit(
+                "docs/usage.html 与当前代码常量/色卡不一致，请运行 python docs/generate_usage_pdf.py 重新生成。"
+            )
+        print("OK: docs/usage.html is up to date.")
+        return
+
     html_path.write_text(html_content, encoding="utf-8")
     print(f"Wrote HTML source: {html_path}")
 
@@ -442,16 +452,18 @@ def main() -> None:
             "也可直接用浏览器打开 docs/usage.html 后打印另存为 PDF。"
         )
 
-    cmd = [
-        browser,
-        "--headless=new",
-        "--disable-gpu",
-        "--no-pdf-header-footer",
-        "--user-data-dir=/tmp/chrome-pdf-profile",
-        f"--print-to-pdf={pdf_path}",
-        html_path.resolve().as_uri(),
-    ]
-    subprocess.run(cmd, check=True)
+    with tempfile.TemporaryDirectory(prefix="chrome-pdf-") as profile_dir:
+        cmd = [
+            browser,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-pdf-header-footer",
+            f"--user-data-dir={profile_dir}",
+            f"--print-to-pdf={pdf_path}",
+            html_path.resolve().as_uri(),
+        ]
+        subprocess.run(cmd, check=True)
     print(f"Generated vector PDF: {pdf_path} ({pdf_path.stat().st_size / 1024:.1f} KB)")
 
 

@@ -441,13 +441,13 @@ def mask_border_background_checked(
         bg_index = int(vals[int(np.argmax(counts))])
     else:
         if (
-            isinstance(target_index, bool)
-            or not isinstance(target_index, int)
-            or target_index < 0
-            or (palette_size is not None and target_index >= palette_size)
+            isinstance(target_index, (bool, np.bool_))
+            or not isinstance(target_index, (int, np.integer))
         ):
             raise ValueError(f"target_index 越界或无效: {target_index}")
         bg_index = int(target_index)
+        if bg_index < 0 or (palette_size is not None and bg_index >= palette_size):
+            raise ValueError(f"target_index 越界或无效: {target_index}")
 
     masked = grid.copy()
     visited = np.zeros((rows, cols), dtype=bool)

@@ -351,7 +351,7 @@ def main() -> None:
     if existing_result["is_low_res"]:
         st.warning("原图分辨率低，图纸细节会少")
 
-    if existing_result.get("bg_guard_ratio") is not None:
+    if ignore_bg and existing_result.get("bg_guard_ratio") is not None:
         pct = existing_result["bg_guard_ratio"] * 100.0
         st.warning(
             f"检测到背景留空占比将达到 {pct:.0f}%（超过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限），"
@@ -372,7 +372,7 @@ def main() -> None:
             st.session_state["pattern_result"] = forced
             st.rerun()
 
-    if existing_result.get("bg_not_found_on_border"):
+    if ignore_bg and existing_result.get("bg_not_found_on_border"):
         st.info("所选背景色未出现在图片外边缘，未清理任何格子；请换一个颜色或改回「自动识别外框主色」。")
 
     # 3. 预览区（三栏并排）
