@@ -38,6 +38,13 @@ from core import (
 from palette import PALETTE
 
 PIXEL_PREVIEW_SIZE = 500
+GRID_SIZE_LABELS: dict[int, str] = {
+    14: "14 x 14（小方板）",
+    29: "29 x 29（大方板·1 块板）",
+    40: "40 x 40（需 4 块板拼接）",
+    50: "50 x 50（需 4 块板拼接）",
+    58: "58 x 58（4 块板·严丝合缝）",
+}
 DENOISE_MODE_LABELS: dict[str, str] = {
     "gentle": "轻度去噪（推荐，保护中等及以上对比细节）",
     "strong": "强力去噪（仅保护极端高对比细节）",
@@ -57,8 +64,8 @@ def _swatch_data_uri(hex_color: str) -> str:
 
 
 def _render_palette_readonly() -> None:
-    """Render the fixed 24-color palette as a read-only visual reference."""
-    with st.expander(f"色卡：固定 {len(PALETTE)} 色（C01–C24，只读）", expanded=False):
+    """Render the fixed 24-color Mard palette as a read-only visual reference."""
+    with st.expander(f"色卡：Mard 标准对照 {len(PALETTE)} 色（只读）", expanded=False):
         chips = []
         for color in PALETTE:
             safe_hex = html.escape(str(color["hex"]), quote=True)
@@ -213,7 +220,7 @@ def main() -> None:
         "选择网格尺寸",
         options=list(GRID_SIZES),
         index=default_index,
-        format_func=lambda size: f"{size} x {size}",
+        format_func=lambda size: GRID_SIZE_LABELS.get(size, f"{size} x {size}"),
         horizontal=True,
     )
 

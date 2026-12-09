@@ -274,7 +274,7 @@ def build_html() -> str:
   <div class="box-title">常用启动与测试命令（在项目根目录执行）</div>
   <div>1. 启动网页界面（macOS / Linux）：<code>./.venv/bin/streamlit run app.py</code></div>
   <div>2. 启动网页界面（Windows PowerShell）：<code>.\\.venv\\Scripts\\streamlit.exe run app.py</code></div>
-  <div>3. 命令行演示（读取 <code>input/</code> 首图）：<code>python core.py</code>（导出至 <code>output/test_50x50.png</code> 与 <code>.pdf</code>）</div>
+  <div>3. 命令行演示（读取 <code>input/</code> 首图）：<code>python core.py</code>（导出至 <code>output/test_29x29.png</code> 与 <code>.pdf</code>）</div>
   <div>4. 运行全量单元测试（33 项）：<code>python -m unittest discover -s tests -v</code></div>
 </div>
 
@@ -290,9 +290,9 @@ def build_html() -> str:
 </div>
 
 <div class="card">
-  <div class="card-title">步骤 2：选择网格尺寸与裁剪位置微调</div>
+  <div class="card-title">步骤 2：选择网格尺寸（含 5mm 底板对照）与裁剪位置微调</div>
   <ul>
-    <li><span class="lead">三档网格尺寸：</span>提供 {sizes} 三档（默认 {core.DEFAULT_GRID_SIZE} × {core.DEFAULT_GRID_SIZE}），采用 <code>LANCZOS</code> 重采样像素化。</li>
+    <li><span class="lead">五档网格尺寸：</span>提供 {sizes} 五档（默认 {core.DEFAULT_GRID_SIZE} × {core.DEFAULT_GRID_SIZE}），采用 <code>LANCZOS</code> 重采样。5mm 底板方案：14（1 块小方板，约 7cm / 196 颗）、29（1 块大方板，约 14.5cm / 841 颗）、40 / 50（需 4 块 29 板拼接，约 20cm / 25cm）、58（4 块 29 板严丝合缝，约 29cm / 3364 颗）；熨烫后成品会收缩 2–5%。</li>
     <li><span class="lead">正方形裁剪与偏移：</span>默认按短边以画面中心裁成正方形；若宠物偏边、耳朵或下巴被裁，可展开「裁剪位置微调」调整水平偏移（-1 靠左 ～ +1 靠右）与垂直偏移（-1 靠上保耳朵 ～ +1 靠下保下巴），步长 0.05。</li>
   </ul>
 </div>
@@ -315,7 +315,7 @@ def build_html() -> str:
   <div class="card-title">步骤 4：忽略边缘背景（背景留空，不计入豆数）</div>
   <ul>
     <li><span class="lead">边缘洪水填充算法：</span>勾选后从网格四条外边缘执行 4 邻域 Flood Fill，将与外框连通的背景格设为留空（图纸上以浅灰底加斜线标识，不计入豆子颗数），同时<strong>保留宠物内部的同色区域</strong>（如白眼高光、白胸毛）。</li>
-    <li><span class="lead">背景色选择：</span>默认「自动识别外框主色」；若宠物贴边或毛色与外框主色一致，可在下拉框手动指定 C01–C24 任意色号。</li>
+    <li><span class="lead">背景色选择：</span>默认「自动识别外框主色」；若宠物贴边或毛色与外框主色一致，可在下拉框手动指定 24 色卡中的任意 Mard 色号。</li>
     <li><span class="lead">{safe_pct}% 安全保护与强制执行：</span>自动识别模式默认启用 {safe_pct}% 安全上限，超过上限时自动跳过留空并弹出警告，下方提供「仍要强制留空背景」按钮供手动确认；手动指定背景色时默认开启强制留空（可取消勾选）。</li>
     <li><span class="lead">未命中外框提示：</span>若手动选择的背景色未出现在图片外边缘导致留空为 0，页面会提示换色或切回自动识别。</li>
   </ul>
@@ -363,7 +363,7 @@ def build_html() -> str:
   <div class="card-title">代生成交付 SOP（开发者自用参考）</div>
   <ul>
     <li><span class="lead">1. 收图初筛：</span>收到照片先对照上表检查，不符合标准先沟通换图，避免硬交付。</li>
-    <li><span class="lead">2. 生成复检：</span>默认按 50 × 50 + 轻度去噪生成，检查眼睛高光、耳朵及深色毛发层次；背景大片纯白可勾选「忽略边缘背景」；细节过糊可换 40 × 40 重试。</li>
+    <li><span class="lead">2. 生成复检：</span>默认按 29 × 29 + 轻度去噪生成，检查眼睛高光、耳朵及深色毛发层次；背景大片纯白可勾选「忽略边缘背景」；细节过糊可换 40 × 40 或 50 × 50 重试。</li>
     <li><span class="lead">3. 打包交付：</span>发送 <strong>A4 PDF + 一张 PNG 预览图</strong>，提醒按 PDF 第 2 页清单买豆并每色多备 5%–10% 备用豆。</li>
     <li><span class="lead">4. 隐私清理：</span>交付完成后，及时删除 <code>input/</code> 与 <code>output/</code> 中留存的买家原图与导出图纸。</li>
   </ul>
@@ -380,16 +380,16 @@ def build_html() -> str:
 <!-- PAGE 3 -->
 <div class="page-break"></div>
 
-<h2>四、固定 24 色拼豆色卡参考（C01–C24）</h2>
-<div class="note">以下色卡直接读取自代码 <code>palette.py</code>（已优化去重，含 C13 深灰色与 C24 青色）。建议按导出 PDF 第 2 页统计清单采购，每种颜色多备 5%–10% 备用豆。</div>
+<h2>四、Mard 标准对照 24 色拼豆色卡参考</h2>
+<div class="note">以下色卡直接读取自代码 <code>palette.py</code>，已按 <strong>Mard 官方拼豆色卡对照表</strong> 一对一映射（可直接按 Mard 色号采购）。建议按导出 PDF 第 2 页统计清单采购，每种颜色多备 5%–10% 备用豆。</div>
 
 <div class="grid-2">
   <table class="palette">
-    <thead><tr><th>色块</th><th>色号</th><th>名称</th><th>Hex</th></tr></thead>
+    <thead><tr><th>色块</th><th>Mard 色号</th><th>名称</th><th>Hex</th></tr></thead>
     <tbody>{left_palette}</tbody>
   </table>
   <table class="palette">
-    <thead><tr><th>色块</th><th>色号</th><th>名称</th><th>Hex</th></tr></thead>
+    <thead><tr><th>色块</th><th>Mard 色号</th><th>名称</th><th>Hex</th></tr></thead>
     <tbody>{right_palette}</tbody>
   </table>
 </div>

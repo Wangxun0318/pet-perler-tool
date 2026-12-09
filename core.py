@@ -20,8 +20,8 @@ from palette import PALETTE, PaletteColor
 # Centralized configuration parameters (PRD Chapter 5 & Chapter 8)
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp", ".mpo")
 SUPPORTED_IMAGE_FORMATS: frozenset[str] = frozenset({"JPEG", "PNG", "WEBP", "MPO"})
-GRID_SIZES: tuple[int, ...] = (30, 40, 50)
-DEFAULT_GRID_SIZE: int = 50
+GRID_SIZES: tuple[int, ...] = (14, 29, 40, 50, 58)
+DEFAULT_GRID_SIZE: int = 29
 MAX_IMAGE_SIDE: int = 2000
 MAX_UPLOAD_MB: int = 15
 MAX_UPLOAD_BYTES: int = MAX_UPLOAD_MB * 1024 * 1024
@@ -138,7 +138,7 @@ def pixelate(img: Image.Image, grid_size: int) -> np.ndarray:
 
     Args:
         img: Source square (or arbitrary) RGB PIL.Image.Image.
-        grid_size: Target width and height in bead cells (e.g., 30, 40, or 50).
+        grid_size: Target width and height in bead cells (e.g., 14, 29, 40, 50, or 58).
 
     Returns:
         NumPy uint8 array of shape (grid_size, grid_size, 3) containing RGB values.
@@ -730,7 +730,18 @@ def draw_grid(
     legend_row_h = legend_font_size + 14
     legend_height = legend_gap_top + legend_header_h + len(stats) * legend_row_h + 12
 
-    canvas_w = coord_left + grid_w + margin_right
+    if empty_cells > 0:
+        title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗，背景留空 {empty_cells} 格）"
+    else:
+        title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗）"
+
+    # Measure legend width so small grids (e.g. 14x14) never clip the legend text
+    probe_draw = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    title_bbox = probe_draw.textbbox((0, 0), title_text, font=legend_title_font)
+    title_w = title_bbox[2] - title_bbox[0]
+    min_legend_w = max(grid_w, title_w + 16, 360)
+
+    canvas_w = coord_left + min_legend_w + margin_right
     canvas_h = coord_top + grid_h + legend_height + margin_bottom
 
     canvas = Image.new("RGB", (canvas_w, canvas_h), (255, 255, 255))
@@ -811,12 +822,8 @@ def draw_grid(
     # Color legend area below the grid (one row per used color, descending by count)
     legend_y = y_end + legend_gap_top
     legend_left = x_start
-    legend_right = x_end
+    legend_right = coord_left + min_legend_w
 
-    if empty_cells > 0:
-        title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗，背景留空 {empty_cells} 格）"
-    else:
-        title_text = f"颜色图例（共 {len(stats)} 种颜色，合计 {total_beads} 颗）"
     draw.text(
         (legend_left, legend_y),
         title_text,
@@ -1053,7 +1060,7 @@ def _build_pdf_stats_page(stats: Sequence[dict[str, str | int]]) -> Image.Image:
 
     draw.text(
         (A4_WIDTH_PX // 2, A4_HEIGHT_PX - 120),
-        "提示：请按本页色号与颜色名称采购拼豆，建议每色多备 5%-10% 备用豆。",
+        "提示：请按本页 Mard 色号与颜色名称采购拼豆，建议每色多备 5%-10% 备用豆。",
         fill="#777777",
         font=footer_font,
         anchor="mb",

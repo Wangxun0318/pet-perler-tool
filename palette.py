@@ -1,8 +1,9 @@
-"""24-color Perler bead palette definition for V1.
+"""24-color Mard Perler bead palette definition (1-to-1 mapped from V1 C01-C24).
 
-Each entry contains:
-    - code: Self-assigned bead code (C01-C24) for buyer reference.
-    - name: Common Chinese color name searchable on e-commerce platforms.
+Each entry uses official Mard bead codes and reference HEX/RGB values
+(sourced from the community Mard 291-color reference chart):
+    - code: Official Mard bead code (e.g., H2, H7, G17, C15) for direct purchase.
+    - name: Common Chinese color name.
     - hex: Hex color string (#RRGGBB).
     - rgb: 3-tuple of (R, G, B) integers in [0, 255].
 """
@@ -11,7 +12,7 @@ from typing import TypedDict
 
 
 class PaletteColor(TypedDict):
-    """Single color entry in the bead palette."""
+    """Single color entry in the Mard bead palette."""
 
     code: str
     name: str
@@ -20,28 +21,33 @@ class PaletteColor(TypedDict):
 
 
 PALETTE: list[PaletteColor] = [
-    {"code": "C01", "name": "白色", "hex": "#FFFFFF", "rgb": (255, 255, 255)},
-    {"code": "C02", "name": "黑色", "hex": "#1A1A1A", "rgb": (26, 26, 26)},
-    {"code": "C03", "name": "灰色", "hex": "#9E9E9E", "rgb": (158, 158, 158)},
-    {"code": "C04", "name": "浅灰色", "hex": "#E0E0E0", "rgb": (224, 224, 224)},
-    {"code": "C05", "name": "红色", "hex": "#E53935", "rgb": (229, 57, 53)},
-    {"code": "C06", "name": "粉色", "hex": "#F48FB1", "rgb": (244, 143, 177)},
-    {"code": "C07", "name": "肤色", "hex": "#FBE3D3", "rgb": (251, 227, 211)},
-    {"code": "C08", "name": "橙色", "hex": "#FB8C00", "rgb": (251, 140, 0)},
-    {"code": "C09", "name": "黄色", "hex": "#FDD835", "rgb": (253, 216, 53)},
-    {"code": "C10", "name": "奶黄色", "hex": "#FFF3C4", "rgb": (255, 243, 196)},
-    {"code": "C11", "name": "深红色", "hex": "#C62828", "rgb": (198, 40, 40)},
-    {"code": "C12", "name": "浅橙色", "hex": "#FFCCBC", "rgb": (255, 204, 188)},
-    {"code": "C13", "name": "深灰色", "hex": "#545454", "rgb": (84, 84, 84)},
-    {"code": "C14", "name": "浅绿色", "hex": "#7CB342", "rgb": (124, 179, 66)},
-    {"code": "C15", "name": "深绿色", "hex": "#2E7D32", "rgb": (46, 125, 50)},
-    {"code": "C16", "name": "浅蓝色", "hex": "#81D4FA", "rgb": (129, 212, 250)},
-    {"code": "C17", "name": "深蓝色", "hex": "#1E5AA8", "rgb": (30, 90, 168)},
-    {"code": "C18", "name": "紫色", "hex": "#8E24AA", "rgb": (142, 36, 170)},
-    {"code": "C19", "name": "藕粉色", "hex": "#D7A1A1", "rgb": (215, 161, 161)},
-    {"code": "C20", "name": "棕色", "hex": "#795548", "rgb": (121, 85, 72)},
-    {"code": "C21", "name": "深棕色", "hex": "#4E342E", "rgb": (78, 52, 46)},
-    {"code": "C22", "name": "浅棕色", "hex": "#D9B380", "rgb": (217, 179, 128)},
-    {"code": "C23", "name": "灰棕色", "hex": "#A1887F", "rgb": (161, 136, 127)},
-    {"code": "C24", "name": "青色", "hex": "#26A69A", "rgb": (38, 166, 154)},
+    {"code": "H2", "name": "白色", "hex": "#FEFFFF", "rgb": (254, 255, 255)},
+    {"code": "H7", "name": "黑色", "hex": "#000000", "rgb": (0, 0, 0)},
+    {"code": "H4", "name": "灰色", "hex": "#89858C", "rgb": (137, 133, 140)},
+    {"code": "H11", "name": "浅灰色", "hex": "#CECDD5", "rgb": (206, 205, 213)},
+    {"code": "F4", "name": "红色", "hex": "#FC283C", "rgb": (252, 40, 60)},
+    {"code": "E12", "name": "粉色", "hex": "#F78FC3", "rgb": (247, 143, 195)},
+    {"code": "G1", "name": "肤色", "hex": "#FFE2CE", "rgb": (255, 226, 206)},
+    {"code": "G10", "name": "橙色", "hex": "#D98C39", "rgb": (217, 140, 57)},
+    {"code": "A8", "name": "黄色", "hex": "#FFDA45", "rgb": (255, 218, 69)},
+    {"code": "A1", "name": "奶黄色", "hex": "#FAF4C8", "rgb": (250, 244, 200)},
+    {"code": "F15", "name": "深红色", "hex": "#D30022", "rgb": (211, 0, 34)},
+    {"code": "E14", "name": "浅橙色", "hex": "#FFD1BA", "rgb": (255, 209, 186)},
+    {"code": "H5", "name": "深灰色", "hex": "#48464E", "rgb": (72, 70, 78)},
+    {"code": "B17", "name": "浅绿色", "hex": "#9BB13A", "rgb": (155, 177, 58)},
+    {"code": "B12", "name": "深绿色", "hex": "#166F41", "rgb": (22, 111, 65)},
+    {"code": "C4", "name": "浅蓝色", "hex": "#41CCFF", "rgb": (65, 204, 255)},
+    {"code": "C16", "name": "深蓝色", "hex": "#1557A8", "rgb": (21, 87, 168)},
+    {"code": "D14", "name": "紫色", "hex": "#8B279B", "rgb": (139, 39, 155)},
+    {"code": "F20", "name": "藕粉色", "hex": "#CD9391", "rgb": (205, 147, 145)},
+    {"code": "G17", "name": "棕色", "hex": "#78524B", "rgb": (120, 82, 75)},
+    {"code": "M12", "name": "深棕色", "hex": "#644749", "rgb": (100, 71, 73)},
+    {"code": "G4", "name": "浅棕色", "hex": "#E1B383", "rgb": (225, 179, 131)},
+    {"code": "M9", "name": "灰棕色", "hex": "#A58767", "rgb": (165, 135, 103)},
+    {"code": "C15", "name": "青色", "hex": "#22C4C6", "rgb": (34, 196, 198)},
 ]
+
+# 1-to-1 mapping from legacy self-assigned V1 codes (C01-C24) to official Mard codes
+LEGACY_TO_MARD: dict[str, str] = {
+    f"C{i:02d}": color["code"] for i, color in enumerate(PALETTE, start=1)
+}

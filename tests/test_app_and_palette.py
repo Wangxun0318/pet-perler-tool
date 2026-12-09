@@ -15,8 +15,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import app
-from core import _ciede2000_distance, _rgb_to_lab
-from palette import PALETTE
+from core import DEFAULT_GRID_SIZE, GRID_SIZES, _ciede2000_distance, _rgb_to_lab
+from palette import LEGACY_TO_MARD, PALETTE
 
 
 class _DummyUploadedFile:
@@ -72,7 +72,11 @@ class TestPaletteIntegrity(unittest.TestCase):
         hexes = [c["hex"].upper() for c in PALETTE]
         rgbs = [c["rgb"] for c in PALETTE]
 
-        self.assertEqual(codes, [f"C{i:02d}" for i in range(1, 25)])
+        self.assertEqual(len(set(codes)), 24)
+        for code in codes:
+            self.assertRegex(code, r"^[ABCDEFGHM]\d{1,2}$")
+        self.assertEqual(len(LEGACY_TO_MARD), 24)
+        self.assertEqual(list(LEGACY_TO_MARD.values()), codes)
         self.assertEqual(len(set(names)), 24)
         self.assertEqual(len(set(hexes)), 24)
         self.assertEqual(len(set(rgbs)), 24)
@@ -136,9 +140,25 @@ class TestAppHelpersAndE2E(unittest.TestCase):
         self.assertGreater(res_nobg["empty_cells"], 0)
         self.assertEqual(res_nobg["total_beads"] + res_nobg["empty_cells"], 40 * 40)
         used_codes = {item["code"] for item in res_nobg["stats"]}
-        # Collar (C24 teal) and dark eyes (C02 black) should be recognized
-        self.assertIn("C24", used_codes)
-        self.assertIn("C02", used_codes)
+        # Collar (Mard C15 teal) and dark eyes (Mard H7 black) should be recognized
+        self.assertIn("C15", used_codes)
+        self.assertIn("H7", used_codes)
+
+    def test_grid_size_constants(self) -> None:
+        self.assertEqual(GRID_SIZES, (14, 29, 40, 50, 58))
+        self.assertEqual(DEFAULT_GRID_SIZE, 29)
+        for size in GRID_SIZES:
+            self.assertIn(size, app.GRID_SIZE_LABELS)
+
+    def test_run_pipeline_smoke_min_and_max_grid_sizes(self) -> None:
+        """Smoke-test _run_pipeline on smallest (14) and largest (58) grid sizes."""
+        jpeg_bytes = _make_synthetic_pet_portrait()
+        uploaded = _DummyUploadedFile("smoke_pet.jpg", jpeg_bytes)
+        for size in (14, 58):
+            res = app._run_pipeline(uploaded, grid_size=size, ignore_bg=False)
+            self.assertEqual(res["total_beads"], size * size)
+            self.assertTrue(res["png_bytes"].startswith(b"\x89PNG"))
+            self.assertTrue(res["pdf_bytes"].startswith(b"%PDF-"))
 
     def test_run_pipeline_bg_safety_guard_force_and_missing_border_color(self) -> None:
         """Test bg safety guard, force_bg override, and manual border-color miss hint."""
@@ -149,7 +169,7 @@ class TestAppHelpersAndE2E(unittest.TestCase):
         # Auto mode triggers safety guard and skips erasing
         res_guarded = app._run_pipeline(
             uploaded,
-            grid_size=30,
+            grid_size=29,
             ignore_bg=True,
             bg_target_index=None,
             force_bg=False,
@@ -158,28 +178,28 @@ class TestAppHelpersAndE2E(unittest.TestCase):
         self.assertIsNotNone(res_guarded["bg_guard_ratio"])
         self.assertGreater(res_guarded["bg_guard_ratio"], 0.9)
         self.assertEqual(res_guarded["empty_cells"], 0)
-        self.assertEqual(res_guarded["total_beads"], 30 * 30)
+        self.assertEqual(res_guarded["total_beads"], 29 * 29)
 
         # Force override bypasses the 75% guard
         res_forced = app._run_pipeline(
             uploaded,
-            grid_size=30,
+            grid_size=29,
             ignore_bg=True,
             bg_target_index=None,
             force_bg=True,
             denoise_mode="strong",
         )
         self.assertIsNone(res_forced["bg_guard_ratio"])
-        self.assertEqual(res_forced["empty_cells"], 30 * 30)
+        self.assertEqual(res_forced["empty_cells"], 29 * 29)
         self.assertEqual(res_forced["total_beads"], 0)
 
         # Choosing a color not present on the border sets bg_not_found_on_border
-        c01_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C01")
+        h2_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "H2")
         res_miss = app._run_pipeline(
             uploaded,
-            grid_size=30,
+            grid_size=29,
             ignore_bg=True,
-            bg_target_index=c01_idx,
+            bg_target_index=h2_idx,
             force_bg=True,
             denoise_mode="gentle",
         )

@@ -39,21 +39,21 @@ from palette import PALETTE
 class TestCoreAlgorithms(unittest.TestCase):
     """Tests for Phase 1 core algorithms."""
 
-    def test_pure_white_maps_to_c01(self) -> None:
-        """Pure white image should quantize entirely to C01 (index 0)."""
+    def test_pure_white_maps_to_mard_h2(self) -> None:
+        """Pure white image should quantize entirely to Mard H2 (index 0)."""
         pixels = np.full((50, 50, 3), 255, dtype=np.uint8)
         index_grid = quantize_to_palette(pixels, PALETTE)
-        c01_index = next(i for i, c in enumerate(PALETTE) if c["code"] == "C01")
+        h2_index = next(i for i, c in enumerate(PALETTE) if c["code"] == "H2")
         self.assertEqual(index_grid.shape, (50, 50))
-        self.assertTrue(np.all(index_grid == c01_index))
+        self.assertTrue(np.all(index_grid == h2_index))
 
-    def test_pure_black_maps_to_c02(self) -> None:
-        """Pure black image should quantize entirely to C02 (index 1)."""
+    def test_pure_black_maps_to_mard_h7(self) -> None:
+        """Pure black image should quantize entirely to Mard H7 (index 1)."""
         pixels = np.zeros((50, 50, 3), dtype=np.uint8)
         index_grid = quantize_to_palette(pixels, PALETTE)
-        c02_index = next(i for i, c in enumerate(PALETTE) if c["code"] == "C02")
+        h7_index = next(i for i, c in enumerate(PALETTE) if c["code"] == "H7")
         self.assertEqual(index_grid.shape, (50, 50))
-        self.assertTrue(np.all(index_grid == c02_index))
+        self.assertTrue(np.all(index_grid == h7_index))
 
     def test_count_colors_total_equals_grid_cells(self) -> None:
         """Sum of bead counts returned by count_colors must equal total grid cells."""
@@ -215,15 +215,15 @@ class TestCoreAlgorithms(unittest.TestCase):
         self.assertEqual(int(cleaned[2, 2]), 2)
 
     def test_palette_dark_gray_and_teal_mapping(self) -> None:
-        """Updated palette should map dark gray to C13 and teal to C24."""
-        dark_gray = np.full((10, 10, 3), (84, 84, 84), dtype=np.uint8)
-        teal = np.full((10, 10, 3), (38, 166, 154), dtype=np.uint8)
+        """Mard palette should map dark gray to H5 and teal to C15."""
+        dark_gray = np.full((10, 10, 3), (72, 70, 78), dtype=np.uint8)
+        teal = np.full((10, 10, 3), (34, 196, 198), dtype=np.uint8)
 
-        c13_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C13")
-        c24_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C24")
+        h5_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "H5")
+        c15_idx = next(i for i, c in enumerate(PALETTE) if c["code"] == "C15")
 
-        self.assertTrue(np.all(quantize_to_palette(dark_gray, PALETTE) == c13_idx))
-        self.assertTrue(np.all(quantize_to_palette(teal, PALETTE) == c24_idx))
+        self.assertTrue(np.all(quantize_to_palette(dark_gray, PALETTE) == h5_idx))
+        self.assertTrue(np.all(quantize_to_palette(teal, PALETTE) == c15_idx))
 
     def test_center_crop_square_offsets(self) -> None:
         """Offset parameters should shift the square crop window toward edges."""
@@ -262,8 +262,8 @@ class TestCoreAlgorithms(unittest.TestCase):
 
         stats = count_colors(masked, PALETTE)
         counts_by_code = {item["code"]: item["count"] for item in stats}
-        self.assertEqual(counts_by_code.get("C01"), 1)
-        self.assertEqual(counts_by_code.get("C02"), 24)
+        self.assertEqual(counts_by_code.get("H2"), 1)
+        self.assertEqual(counts_by_code.get("H7"), 24)
 
         img = draw_grid(masked, PALETTE, cell_px=20)
         self.assertEqual(img.mode, "RGB")
@@ -289,32 +289,32 @@ class TestCoreAlgorithms(unittest.TestCase):
 
     def test_denoise_preserves_high_contrast_detail_removes_low_contrast_speckle(self) -> None:
         """Gentle mode preserves medium/high contrast 1-cell details; strong mode cleans medium."""
-        c01 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C01")  # white
-        c02 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C02")  # black
-        c06 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C06")  # pink
-        c07 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C07")  # peach/skin
-        c20 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C20")  # brown
-        c21 = next(i for i, c in enumerate(PALETTE) if c["code"] == "C21")  # dark brown
+        h2 = next(i for i, c in enumerate(PALETTE) if c["code"] == "H2")    # white
+        h7 = next(i for i, c in enumerate(PALETTE) if c["code"] == "H7")    # black
+        e12 = next(i for i, c in enumerate(PALETTE) if c["code"] == "E12")  # pink
+        g1 = next(i for i, c in enumerate(PALETTE) if c["code"] == "G1")    # skin/peach
+        g17 = next(i for i, c in enumerate(PALETTE) if c["code"] == "G17")  # brown
+        m12 = next(i for i, c in enumerate(PALETTE) if c["code"] == "M12")  # dark brown
 
         # High-contrast 1-cell eye highlight (white on black) preserved in both modes
-        eye_grid = np.full((7, 7), c02, dtype=np.int32)
-        eye_grid[3, 3] = c01
-        self.assertEqual(int(denoise_grid(eye_grid, palette=PALETTE)[3, 3]), c01)
+        eye_grid = np.full((7, 7), h7, dtype=np.int32)
+        eye_grid[3, 3] = h2
+        self.assertEqual(int(denoise_grid(eye_grid, palette=PALETTE)[3, 3]), h2)
 
         # Medium-contrast 1-cell pink nose on light fur preserved by default gentle threshold (15)
-        nose_grid = np.full((7, 7), c07, dtype=np.int32)
-        nose_grid[3, 3] = c06
-        self.assertEqual(int(denoise_grid(nose_grid, palette=PALETTE)[3, 3]), c06)
+        nose_grid = np.full((7, 7), g1, dtype=np.int32)
+        nose_grid[3, 3] = e12
+        self.assertEqual(int(denoise_grid(nose_grid, palette=PALETTE)[3, 3]), e12)
 
         # Very low-contrast 1-cell dark brown speckle on brown fur cleaned in strong mode
-        fur_grid = np.full((7, 7), c20, dtype=np.int32)
-        fur_grid[3, 3] = c21
+        fur_grid = np.full((7, 7), g17, dtype=np.int32)
+        fur_grid[3, 3] = m12
         cleaned_fur = denoise_grid(
             fur_grid,
             palette=PALETTE,
             protect_contrast_delta_e=STRONG_CONTRAST_PROTECT_DELTA_E,
         )
-        self.assertEqual(int(cleaned_fur[3, 3]), c20)
+        self.assertEqual(int(cleaned_fur[3, 3]), g17)
 
     def test_font_supports_cjk_rejects_latin_only_font(self) -> None:
         """A font returning identical .notdef tofu masks for CJK chars must be rejected."""
