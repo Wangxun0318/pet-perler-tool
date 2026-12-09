@@ -7,6 +7,7 @@ reused directly by CLI scripts, Streamlit UI, or future standalone executables.
 from __future__ import annotations
 
 from collections import deque
+from functools import lru_cache
 import os
 from pathlib import Path
 from typing import BinaryIO, Sequence
@@ -48,7 +49,7 @@ def load_image(path_or_file: str | Path | BinaryIO) -> Image.Image:
 
     Steps:
         1. Open the image from a filesystem path or binary file-like object.
-        2. Validate image format (JPG / PNG / WEBP).
+        2. Validate image format (JPG / PNG / WEBP / MPO).
         3. Apply EXIF orientation transpose.
         4. Composite transparent images onto a solid white background, then convert to RGB.
         5. Downscale proportionally with LANCZOS if the longer side exceeds 2000px.
@@ -275,7 +276,7 @@ def denoise_grid(
             to keep a cell's color (default 1: only isolated single cells).
         palette: Optional palette sequence used to compute perceptual contrast protection.
         protect_contrast_delta_e: CIEDE2000 threshold above which an isolated cell is
-            preserved as intentional high-contrast detail (default 25.0).
+            preserved as intentional high-contrast detail (default 15.0).
 
     Returns:
         Denoised 2D NumPy int32 array of the same shape.
@@ -351,7 +352,7 @@ def quantize_to_palette(
         palette: Sequence of palette color dicts, each containing an 'rgb' 3-tuple.
         denoise: Whether to clean isolated single-cell color speckles (default True).
         protect_contrast_delta_e: CIEDE2000 contrast threshold to preserve 1-cell
-            details like eye highlights (default 25.0; set <= 0 to disable protection).
+            details like eye highlights (default 15.0; set <= 0 to disable protection).
 
     Returns:
         NumPy int32 array of shape (grid, grid) containing palette indices (0 to len(palette)-1).
@@ -387,6 +388,7 @@ def mask_border_background_checked(
     index_grid: np.ndarray,
     target_index: int | None = None,
     max_empty_ratio: float | None = None,
+    palette_size: int | None = len(PALETTE),
 ) -> tuple[np.ndarray, dict[str, int | float | bool]]:
     """Mask border-connected background cells and return diagnostic metadata.
 
@@ -400,6 +402,8 @@ def mask_border_background_checked(
             frequent palette index along the grid's outer border.
         max_empty_ratio: Optional safety ceiling in (0, 1]. When exceeded, masking
             is aborted and an unmodified copy of ``index_grid`` is returned.
+        palette_size: Optional upper bound for validating ``target_index`` (defaults
+            to ``len(PALETTE)``; pass None to skip upper-bound check).
 
     Returns:
         Tuple of ``(result_grid, info)`` where ``info`` contains:
@@ -407,6 +411,9 @@ def mask_border_background_checked(
             - ``candidate_empty_ratio``: fraction of grid matched
             - ``aborted_by_ratio``: True if aborted due to ``max_empty_ratio``
             - ``applied_empty_cells``: actual empty cells in ``result_grid``
+
+    Raises:
+        ValueError: If ``index_grid`` is invalid or ``target_index`` is out of range.
     """
     grid = np.asarray(index_grid, dtype=np.int32)
     if grid.ndim != 2 or grid.size == 0:
@@ -433,6 +440,13 @@ def mask_border_background_checked(
         vals, counts = np.unique(valid_border, return_counts=True)
         bg_index = int(vals[int(np.argmax(counts))])
     else:
+        if (
+            isinstance(target_index, bool)
+            or not isinstance(target_index, int)
+            or target_index < 0
+            or (palette_size is not None and target_index >= palette_size)
+        ):
+            raise ValueError(f"target_index 越界或无效: {target_index}")
         bg_index = int(target_index)
 
     masked = grid.copy()
@@ -613,9 +627,10 @@ def _font_supports_cjk(font: ImageFont.FreeTypeFont) -> bool:
     return mask_se != mask_ke and mask_se != mask_missing and mask_ke != mask_missing
 
 
-def find_cjk_font_path(bold: bool = False) -> Path | None:
-    """Return the first loadable font path that actually renders CJK glyphs, or None."""
-    for font_path in _cjk_font_candidates(bold=bold):
+@lru_cache(maxsize=8)
+def _resolve_first_cjk_font(candidates: tuple[Path, ...]) -> Path | None:
+    """Cached probe for the first loadable font with real CJK glyphs."""
+    for font_path in candidates:
         if font_path.is_file():
             try:
                 font = ImageFont.truetype(str(font_path), size=16)
@@ -624,6 +639,11 @@ def find_cjk_font_path(bold: bool = False) -> Path | None:
             except Exception:
                 continue
     return None
+
+
+def find_cjk_font_path(bold: bool = False) -> Path | None:
+    """Return the first loadable font path that actually renders CJK glyphs, or None."""
+    return _resolve_first_cjk_font(tuple(_cjk_font_candidates(bold=bold)))
 
 
 def has_cjk_font() -> bool:
@@ -1082,7 +1102,7 @@ if __name__ == "__main__":
     project_root = Path(__file__).resolve().parent
     sample_path = _find_first_input_image(project_root / "input")
     if sample_path is None:
-        print("请在 input/ 目录下放入至少一张 JPG / PNG / WEBP 测试图片后再运行演示。")
+        print("请在 input/ 目录下放入至少一张 JPG / PNG / WEBP / MPO 测试图片后再运行演示。")
     else:
         output_dir = project_root / "output"
         output_dir.mkdir(parents=True, exist_ok=True)

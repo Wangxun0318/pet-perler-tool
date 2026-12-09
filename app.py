@@ -288,7 +288,7 @@ def main() -> None:
         if generate_clicked:
             st.warning("请先上传一张宠物照片，再点击「生成图纸」。")
         else:
-            st.info("请先上传一张宠物正面照片（JPG / PNG / WEBP），选择网格尺寸后点击「生成图纸」。")
+            st.info("请先上传一张宠物正面照片（JPG / PNG / WEBP / MPO），选择网格尺寸后点击「生成图纸」。")
         return
 
     # 文件大小上限校验（避免超大文件占满内存）
@@ -361,13 +361,13 @@ def main() -> None:
             with st.spinner("正在强制执行背景留空..."):
                 forced = _run_pipeline(
                     uploaded_file,
-                    int(existing_result["grid_size"]),
-                    offset_x=float(existing_result.get("offset_x", 0.0)),
-                    offset_y=float(existing_result.get("offset_y", 0.0)),
+                    int(grid_size),
+                    offset_x=float(offset_x),
+                    offset_y=float(offset_y),
                     ignore_bg=True,
-                    bg_target_index=existing_result.get("bg_target_index"),
+                    bg_target_index=bg_target_index,
                     force_bg=True,
-                    denoise_mode=str(existing_result.get("denoise_mode", "gentle")),
+                    denoise_mode=str(denoise_mode),
                 )
             st.session_state["pattern_result"] = forced
             st.rerun()

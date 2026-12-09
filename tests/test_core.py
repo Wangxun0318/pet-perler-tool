@@ -333,6 +333,12 @@ class TestCoreAlgorithms(unittest.TestCase):
         self.assertEqual(info["applied_empty_cells"], 0)
         self.assertEqual(info["candidate_empty_cells"], 100)
 
+        with self.assertRaises(ValueError):
+            mask_border_background_checked(full_pet, target_index=99)
+
+        with self.assertRaises(ValueError):
+            mask_border_background_checked(full_pet, target_index=-1)
+
 
 if __name__ == "__main__":
     unittest.main()
