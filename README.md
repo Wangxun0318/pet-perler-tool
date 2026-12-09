@@ -23,7 +23,8 @@ pet-perler-tool/
 ├── palette.py          # 固定 24 色卡数据（C01–C24）
 ├── requirements.txt    # 锁定依赖：Pillow、numpy、streamlit
 ├── README.md           # 项目说明文档
-├── USAGE.md            # 1 页使用说明与代生成交付 SOP
+├── USAGE.md            # Markdown 版使用说明与代生成交付 SOP
+├── USAGE.pdf           # 3 页 A4 PDF 版完整功能使用说明（含 24 色实色色卡）
 ├── LICENSE             # MIT 开源协议
 ├── .github/workflows/
 │   └── ci.yml          # GitHub Actions 自动测试（Python 3.12 / 3.13）
@@ -81,4 +82,4 @@ python -m venv .venv
 
 V1 专注本地快速出图与交付验证，明确**不包含**：用户账号/登录/支付系统、AI 自动抠图/去背景、手动涂改单个格子颜色（规划至 V2）、多品牌官方色卡切换。另注：当前导出的 PDF 为 300 DPI 图片型 PDF（文字不可选中复制），V2 规划改用 `reportlab` 生成矢量文字与矢量网格版本以减小文件体积。
 
-详细操作步骤、选图受理标准与 24 色色卡采购参考请查阅 [USAGE.md](USAGE.md)。
+详细操作步骤、选图受理标准与 24 色色卡采购参考请查阅 [USAGE.md](USAGE.md) 或 PDF 版说明书 [USAGE.pdf](USAGE.pdf)。
