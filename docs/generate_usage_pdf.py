@@ -275,7 +275,7 @@ def build_html() -> str:
   <div>1. 启动网页界面（macOS / Linux）：<code>./.venv/bin/streamlit run app.py</code></div>
   <div>2. 启动网页界面（Windows PowerShell）：<code>.\\.venv\\Scripts\\streamlit.exe run app.py</code></div>
   <div>3. 命令行演示（读取 <code>input/</code> 首图）：<code>python core.py</code>（导出至 <code>output/test_29x29.png</code> 与 <code>.pdf</code>）</div>
-  <div>4. 运行全量单元测试（33 项）：<code>python -m unittest discover -s tests -v</code></div>
+  <div>4. 运行全量单元测试（35 项）：<code>python -m unittest discover -s tests -v</code></div>
 </div>
 
 <h2>二、界面功能与操作流程（第 1–3 步）</h2>
@@ -381,7 +381,7 @@ def build_html() -> str:
 <div class="page-break"></div>
 
 <h2>四、Mard 标准对照 24 色拼豆色卡参考</h2>
-<div class="note">以下色卡直接读取自代码 <code>palette.py</code>，已按 <strong>Mard 官方拼豆色卡对照表</strong> 一对一映射（可直接按 Mard 色号采购）。建议按导出 PDF 第 2 页统计清单采购，每种颜色多备 5%–10% 备用豆。</div>
+<div class="note">以下色卡直接读取自代码 <code>palette.py</code>，色号采用 Mard 编号，参考色值取自 <strong>Mard 拼豆色卡对照表（社区开源色卡数据）</strong>（旧版 C01–C24 对照见 <code>palette.py</code> 的 <code>LEGACY_TO_MARD</code>）。建议按导出 PDF 第 2 页统计清单采购，每种颜色多备 5%–10% 备用豆。</div>
 
 <div class="grid-2">
   <table class="palette">

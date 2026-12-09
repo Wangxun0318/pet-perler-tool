@@ -758,7 +758,7 @@ def draw_grid(
 
     draw = ImageDraw.Draw(canvas)
 
-    # Mark empty (unbeaded) background cells with a subtle diagonal hatch so they are distinct from C01 white
+    # Mark empty (unbeaded) background cells with a subtle diagonal hatch so they are distinct from H2 white
     if empty_cells > 0:
         empty_rows, empty_cols = np.where(grid_arr == EMPTY_CELL_INDEX)
         inset = max(2, cell_px // 5)

@@ -23,8 +23,8 @@ class PaletteColor(TypedDict):
 PALETTE: list[PaletteColor] = [
     {"code": "H2", "name": "白色", "hex": "#FEFFFF", "rgb": (254, 255, 255)},
     {"code": "H7", "name": "黑色", "hex": "#000000", "rgb": (0, 0, 0)},
-    {"code": "H4", "name": "灰色", "hex": "#89858C", "rgb": (137, 133, 140)},
-    {"code": "H11", "name": "浅灰色", "hex": "#CECDD5", "rgb": (206, 205, 213)},
+    {"code": "H20", "name": "灰色", "hex": "#949FA3", "rgb": (148, 159, 163)},
+    {"code": "H14", "name": "浅灰色", "hex": "#CFD7D3", "rgb": (207, 215, 211)},
     {"code": "F4", "name": "红色", "hex": "#FC283C", "rgb": (252, 40, 60)},
     {"code": "E12", "name": "粉色", "hex": "#F78FC3", "rgb": (247, 143, 195)},
     {"code": "G1", "name": "肤色", "hex": "#FFE2CE", "rgb": (255, 226, 206)},

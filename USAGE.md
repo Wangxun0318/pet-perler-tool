@@ -11,7 +11,7 @@
   - **macOS / Linux**：`./.venv/bin/streamlit run app.py`
   - **Windows PowerShell**：`.\.venv\Scripts\streamlit.exe run app.py`
 - **命令行演示**：在 `input/` 目录放入图片后运行 `python core.py`，终端打印统计表并导出 `output/test_29x29.png` 与 `output/test_29x29.pdf`。
-- **运行单元测试**：`python -m unittest discover -s tests -v`（33 项测试）。
+- **运行单元测试**：`python -m unittest discover -s tests -v`（35 项测试）。
 
 ---
 
@@ -78,14 +78,14 @@
 
 ## 五、Mard 标准对照 24 色色卡参考
 
-> 所有色号与色值均按 **Mard 官方拼豆色卡对照表** 一对一映射，可直接按导出图纸和统计清单上的 Mard 色号采购。
+> 色号采用 Mard 拼豆编号，参考 Hex/RGB 取自 **Mard 拼豆色卡对照表（社区开源色卡数据）**，可直接按导出图纸和统计清单上的 Mard 色号采购；如需查阅早期自编色号（`C01`–`C24`）的旧版对照关系，请查看 `palette.py` 中的 `LEGACY_TO_MARD`。
 
 | Mard 色号 | 名称 | Hex | Mard 色号 | 名称 | Hex |
 | --- | --- | --- | --- | --- | --- |
 | H2 | 白色 | `#FEFFFF` | H5 | 深灰色 | `#48464E` |
 | H7 | 黑色 | `#000000` | B17 | 浅绿色 | `#9BB13A` |
-| H4 | 灰色 | `#89858C` | B12 | 深绿色 | `#166F41` |
-| H11 | 浅灰色 | `#CECDD5` | C4 | 浅蓝色 | `#41CCFF` |
+| H20 | 灰色 | `#949FA3` | B12 | 深绿色 | `#166F41` |
+| H14 | 浅灰色 | `#CFD7D3` | C4 | 浅蓝色 | `#41CCFF` |
 | F4 | 红色 | `#FC283C` | C16 | 深蓝色 | `#1557A8` |
 | E12 | 粉色 | `#F78FC3` | D14 | 紫色 | `#8B279B` |
 | G1 | 肤色 | `#FFE2CE` | F20 | 藕粉色 | `#CD9391` |

@@ -252,8 +252,8 @@ class TestCoreAlgorithms(unittest.TestCase):
 
     def test_mask_border_background_preserves_interior_and_excludes_from_counts(self) -> None:
         """Border-connected background should be masked to -1 while interior same color stays."""
-        grid = np.zeros((7, 7), dtype=np.int32)  # 0 = C01 white background
-        grid[1:6, 1:6] = 1  # pet body (C02 black)
+        grid = np.zeros((7, 7), dtype=np.int32)  # 0 = H2 white background
+        grid[1:6, 1:6] = 1  # pet body (H7 black)
         grid[3, 3] = 0  # white eye highlight inside pet body
 
         masked = mask_border_background(grid)
