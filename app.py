@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import io
+import os
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from core import (
     pixelate,
     quantize_to_palette,
 )
+from link_token import check_rate_limit, format_beijing_time, verify_token
 from palette import PALETTE
 
 PIXEL_PREVIEW_SIZE = 500
@@ -196,13 +198,27 @@ def _run_pipeline(
 def main() -> None:
     """Render the single-page Streamlit application."""
     st.set_page_config(
-        page_title="宠物照片转拼豆图纸工具",
+        page_title="宠物拼豆图纸定制",
         layout="wide",
     )
 
-    # 1. 标题区
-    st.title("宠物照片转拼豆图纸工具")
-    st.caption("图片只在本地处理，不上传服务器")
+    # 0. 时效链接验签门禁
+    raw_token_param = st.query_params.get("token")
+    raw_token = raw_token_param[0] if isinstance(raw_token_param, list) and raw_token_param else raw_token_param
+    secret = os.environ.get("PERLER_LINK_SECRET", "")
+    is_valid, exp = verify_token(raw_token if isinstance(raw_token, str) else None, secret)
+    if not is_valid or exp is None:
+        st.title("宠物拼豆图纸定制")
+        st.error("这个链接已过期，请联系卖家重新购买")
+        st.caption("12 小时有效，过期后需重新下单")
+        return
+
+    # 1. 标题区与买家步骤条
+    st.title("宠物拼豆图纸定制")
+    st.caption("三步拿到图纸：上传照片 → 选尺寸 → 生成下载；照片只在内存里处理，不存盘")
+    st.info(
+        f"**① 上传照片　② 选尺寸　③ 生成下载**　｜　本链接有效至 **{format_beijing_time(exp)}**（12 小时内可无限次生成）"
+    )
     if not has_cjk_font():
         st.warning(
             "未检测到可用的中文字体，导出的图纸图例与 PDF 中文可能显示为方框。"
@@ -224,7 +240,8 @@ def main() -> None:
         horizontal=True,
     )
 
-    with st.expander("裁剪位置微调（防止裁掉耳朵或下巴）", expanded=False):
+    with st.expander("高级选项（一般不用动）", expanded=False):
+        st.caption("裁剪位置微调（防止裁掉耳朵或下巴）")
         crop_col1, crop_col2 = st.columns(2)
         with crop_col1:
             offset_x = st.slider(
@@ -243,59 +260,59 @@ def main() -> None:
                 step=0.05,
             )
 
-    opt_col1, opt_col2 = st.columns(2)
-    with opt_col1:
-        denoise_mode = st.selectbox(
-            "孤立杂点清理模式",
-            options=["gentle", "strong", "off"],
-            index=0,
-            format_func=lambda mode: DENOISE_MODE_LABELS[mode],
-        )
-    with opt_col2:
-        ignore_bg = st.checkbox(
-            "忽略边缘背景（背景留空，不计入豆子统计）",
-            value=False,
-        )
-
-    bg_target_index: int | None = None
-    force_bg = False
-    if ignore_bg:
-        bg_col1, bg_col2 = st.columns(2)
-        with bg_col1:
-            bg_options: list[int | None] = [None] + list(range(len(PALETTE)))
-            bg_target_index = st.selectbox(
-                "选择要忽略的背景色（宠物贴边时建议手动指定）",
-                options=bg_options,
+        opt_col1, opt_col2 = st.columns(2)
+        with opt_col1:
+            denoise_mode = st.selectbox(
+                "孤立杂点清理模式",
+                options=["gentle", "strong", "off"],
                 index=0,
-                format_func=lambda idx: (
-                    "自动识别外框主色"
-                    if idx is None
-                    else f"{PALETTE[idx]['code']} {PALETTE[idx]['name']} ({PALETTE[idx]['hex']})"
-                ),
+                format_func=lambda mode: DENOISE_MODE_LABELS[mode],
             )
-        with bg_col2:
-            force_label = (
-                f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限；手动选色默认开启）"
-                if bg_target_index is not None
-                else f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限；自动识别默认关闭）"
+        with opt_col2:
+            ignore_bg = st.checkbox(
+                "忽略边缘背景（背景留空，不计入豆子统计）",
+                value=False,
             )
-            force_bg = st.checkbox(
-                force_label,
-                value=(bg_target_index is not None),
-                help="自动识别背景色时默认开启 75% 安全保护以防误删宠物；手动指定背景色时默认放行，可随时手动取消勾选。",
-            )
+
+        bg_target_index: int | None = None
+        force_bg = False
+        if ignore_bg:
+            bg_col1, bg_col2 = st.columns(2)
+            with bg_col1:
+                bg_options: list[int | None] = [None] + list(range(len(PALETTE)))
+                bg_target_index = st.selectbox(
+                    "选择要忽略的背景色（宠物贴边时建议手动指定）",
+                    options=bg_options,
+                    index=0,
+                    format_func=lambda idx: (
+                        "自动识别外框主色"
+                        if idx is None
+                        else f"{PALETTE[idx]['code']} {PALETTE[idx]['name']} ({PALETTE[idx]['hex']})"
+                    ),
+                )
+            with bg_col2:
+                force_label = (
+                    f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限；手动选色默认开启）"
+                    if bg_target_index is not None
+                    else f"强制执行背景留空（跳过 {MAX_SAFE_EMPTY_RATIO * 100:.0f}% 安全上限；自动识别默认关闭）"
+                )
+                force_bg = st.checkbox(
+                    force_label,
+                    value=(bg_target_index is not None),
+                    help="自动识别背景色时默认开启 75% 安全保护以防误删宠物；手动指定背景色时默认放行，可随时手动取消勾选。",
+                )
 
     _render_palette_readonly()
 
-    generate_clicked = st.button("生成图纸", type="primary")
+    generate_clicked = st.button("生成我的拼豆图纸", type="primary")
 
     # 未上传图片时清理旧状态并显示引导文案
     if uploaded_file is None:
         st.session_state.pop("pattern_result", None)
         if generate_clicked:
-            st.warning("请先上传一张宠物照片，再点击「生成图纸」。")
+            st.warning("请先上传一张宠物照片，再点击「生成我的拼豆图纸」。")
         else:
-            st.info("请先上传一张宠物正面照片（JPG / PNG / WEBP / MPO），选择网格尺寸后点击「生成图纸」。")
+            st.info("请先上传一张宠物正面照片（JPG / PNG / WEBP / MPO），选择网格尺寸后点击「生成我的拼豆图纸」。")
         return
 
     # 文件大小上限校验（避免超大文件占满内存）
@@ -312,8 +329,11 @@ def main() -> None:
         st.session_state.pop("pattern_result", None)
         existing_result = None
 
-    # 仅在点击「生成图纸」时处理图片，改参数不自动重算
+    # 仅在点击「生成我的拼豆图纸」时处理图片，改参数不自动重算
     if generate_clicked:
+        if not check_rate_limit(str(raw_token)):
+            st.warning("生成太频繁，请稍后再试")
+            return
         try:
             with st.spinner("正在生成拼豆图纸，请稍候..."):
                 result = _run_pipeline(
@@ -338,7 +358,7 @@ def main() -> None:
             return
 
     if existing_result is None:
-        st.info("图片已选择，请点击「生成图纸」开始生成。")
+        st.info("图片已选择，请点击「生成我的拼豆图纸」开始生成。")
         return
 
     if (
@@ -352,7 +372,7 @@ def main() -> None:
     ):
         st.info(
             f"当前展示的是 {existing_result['grid_size']} x {existing_result['grid_size']} 结果；"
-            "参数已调整，请重新点击「生成图纸」刷新。"
+            "参数已调整，请重新点击「生成我的拼豆图纸」刷新。"
         )
 
     if existing_result["is_low_res"]:
@@ -365,6 +385,9 @@ def main() -> None:
             "已暂时跳过背景留空以免误删宠物本体。如果确认背景占比本身较大，可点击下方按钮强制执行。"
         )
         if st.button("仍要强制留空背景", key="force_bg_apply"):
+            if not check_rate_limit(str(raw_token)):
+                st.warning("生成太频繁，请稍后再试")
+                return
             with st.spinner("正在强制执行背景留空..."):
                 forced = _run_pipeline(
                     uploaded_file,

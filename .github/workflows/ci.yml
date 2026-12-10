@@ -29,7 +29,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Syntax check
-        run: python -m py_compile app.py core.py palette.py docs/generate_usage_pdf.py tests/test_core.py tests/test_app_and_palette.py
+        run: python -m py_compile app.py core.py link_token.py palette.py scripts/make_link.py docs/generate_usage_pdf.py tests/test_core.py tests/test_app_and_palette.py tests/test_token.py
 
       - name: Verify usage.html is in sync with code
         run: python docs/generate_usage_pdf.py --check-html

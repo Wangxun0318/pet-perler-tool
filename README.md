@@ -18,9 +18,12 @@
 
 ```text
 pet-perler-tool/
-├── app.py              # Streamlit 单页界面（只做交互与调用，不写图像算法）
+├── app.py              # Streamlit 单页界面（时效链接验签、限速阀门、交互与导出）
 ├── core.py             # 核心算法与导出逻辑（不依赖 streamlit）
+├── link_token.py       # 时效链接 HMAC-SHA256 签发、验签与滚动限速（只用标准库）
 ├── palette.py          # Mard 标准对照 24 色卡数据（一对一官方色号与 Hex/RGB）
+├── scripts/
+│   └── make_link.py    # 卖家本地生成 12 小时买家专属链接脚本
 ├── requirements.txt    # 锁定依赖：Pillow、numpy、streamlit
 ├── README.md           # 项目说明文档
 ├── USAGE.md            # Markdown 版使用说明与代生成交付 SOP
@@ -39,7 +42,8 @@ pet-perler-tool/
 ├── output/             # 命令行演示导出的 PNG / PDF 目录
 └── tests/
     ├── test_core.py            # 核心算法单元测试
-    └── test_app_and_palette.py # 色卡一致性、界面逻辑与端到端测试
+    ├── test_app_and_palette.py # 色卡一致性、界面逻辑与端到端测试
+    └── test_token.py           # 时效链接验签、过期与限速单元测试
 ```
 
 ## 环境要求与安装
@@ -56,11 +60,27 @@ python -m venv .venv
 .\.venv\Scripts\pip.exe install -r requirements.txt
 ```
 
+## 买家使用流程（时效性专属链接）
+
+1. **下单获取链接**：买家下单后，卖家通过本地脚本 `scripts/make_link.py` 生成 12 小时有效的专属链接。
+2. **无限次生成下载**：买家打开链接后，在 12 小时有效期内可**无限次**上传宠物照片、切换尺寸并下载 PNG 与 A4 PDF 图纸（单链接每小时上限 60 次防刷；照片仅在服务端内存处理，不存盘）。
+3. **过期失效**：超过 12 小时后，链接自动失效并展示过期提示页，需重新下单获取新链接。
+4. **转发说明**：链接在 12 小时有效期内转发给他人也能打开使用，请妥善保管专属链接。
+
 ## 运行方式
 
 ### 1. 启动 Streamlit 本地界面（推荐）
 
+先设置签名密钥（与部署端 `PERLER_LINK_SECRET` 保持一致），再生成测试链接：
+
 ```powershell
+# 1) 设置签名密钥（64 位随机 hex）
+$env:PERLER_LINK_SECRET = (python -c "import secrets; print(secrets.token_hex(32))")
+
+# 2) 生成 12 小时有效测试链接
+.\.venv\Scripts\python.exe scripts\make_link.py --hours 12 --label TEST-001 --base-url http://localhost:8501
+
+# 3) 启动服务并打开上面输出的带 ?token=... 的链接
 .\.venv\Scripts\streamlit.exe run app.py
 ```
 
