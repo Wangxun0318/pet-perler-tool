@@ -77,6 +77,16 @@ class TestLinkToken(unittest.TestCase):
             check_rate_limit(tok, now=self.BASE_NOW + 3660, limit=60, window_seconds=3600, store=store)
         )
 
+    def test_rate_limit_evicts_stale_keys_above_threshold(self) -> None:
+        store: dict[str, list[float]] = {}
+        for i in range(5):
+            check_rate_limit(f"old-tok-{i}", now=self.BASE_NOW, store=store, cleanup_threshold=3)
+        self.assertEqual(len(store), 5)
+
+        # After window expires, a new call above cleanup_threshold evicts all 5 stale keys
+        check_rate_limit("fresh-tok", now=self.BASE_NOW + 4000, store=store, cleanup_threshold=3)
+        self.assertEqual(len(store), 1)
+
     def test_format_beijing_time(self) -> None:
         # 2026-12-10 09:30:00 UTC+8 == 2026-12-10 01:30:00 UTC
         ts = 1796866200

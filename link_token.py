@@ -16,6 +16,7 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 DEFAULT_LINK_HOURS: float = 12.0
 RATE_LIMIT_MAX_CALLS: int = 60
 RATE_LIMIT_WINDOW_SECONDS: int = 3600
+RATE_LIMIT_CLEANUP_THRESHOLD: int = 500
 
 # In-memory rolling-window rate-limit store keyed by sha256(token)
 _RATE_LIMIT_STORE: dict[str, list[float]] = {}
@@ -130,10 +131,13 @@ def check_rate_limit(
     limit: int = RATE_LIMIT_MAX_CALLS,
     window_seconds: int = RATE_LIMIT_WINDOW_SECONDS,
     store: dict[str, list[float]] | None = None,
+    cleanup_threshold: int = RATE_LIMIT_CLEANUP_THRESHOLD,
 ) -> bool:
     """Check and record a generation attempt under a rolling-window rate limit.
 
-    Keyed by ``sha256(token)`` so raw tokens are not retained in memory.
+    Keyed by ``sha256(token)`` so raw tokens are not retained in memory. When
+    the store exceeds ``cleanup_threshold`` keys, stale keys with no timestamps
+    inside the active window are lazily evicted.
 
     Args:
         token: Validated token string.
@@ -141,6 +145,7 @@ def check_rate_limit(
         limit: Maximum allowed calls within ``window_seconds`` (default 60).
         window_seconds: Rolling window length in seconds (default 3600).
         store: Optional external dict for isolated testing.
+        cleanup_threshold: Key count above which stale keys are pruned (default 500).
 
     Returns:
         True if the call is allowed (and recorded), False if rate-limited.
@@ -148,6 +153,15 @@ def check_rate_limit(
     target_store = _RATE_LIMIT_STORE if store is None else store
     ts = time.time() if now is None else float(now)
     cutoff = ts - float(window_seconds)
+
+    if len(target_store) > cleanup_threshold:
+        stale_keys = [
+            key
+            for key, stamps in target_store.items()
+            if not any(t > cutoff for t in stamps)
+        ]
+        for key in stale_keys:
+            target_store.pop(key, None)
 
     token_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
     recent = [t for t in target_store.get(token_key, []) if t > cutoff]

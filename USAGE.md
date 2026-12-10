@@ -11,7 +11,7 @@
   - **macOS / Linux**：`./.venv/bin/streamlit run app.py`
   - **Windows PowerShell**：`.\.venv\Scripts\streamlit.exe run app.py`
 - **命令行演示**：在 `input/` 目录放入图片后运行 `python core.py`，终端打印统计表并导出 `output/test_29x29.png` 与 `output/test_29x29.pdf`。
-- **运行单元测试**：`python -m unittest discover -s tests -v`（35 项测试）。
+- **运行单元测试**：`python -m unittest discover -s tests -v`。
 
 ---
 
